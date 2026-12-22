@@ -70,14 +70,16 @@ const fDate=d=>d.slice(8)+'/'+d.slice(5,7);
 
 /* ====== estado ====== */
 const KEY='fin.v1';
+const DEFAULT_CLIENT_ID='335359303608-6n2n98d903g5i6m24kom6t5kc26jl599.apps.googleusercontent.com'; // ID público do cliente OAuth (não é segredo)
 const DEFAULT_CATS=[['Moradia',['Aluguel/Financiamento','Condomínio','Energia','Água','Internet e telefone']],['Alimentação',['Mercado','Restaurantes','Delivery']],['Transporte',['Combustível','Aplicativos','Manutenção']],['Saúde',['Plano','Farmácia','Consultas']],['Lazer',['Viagens','Assinaturas','Cultura']],['Educação',[]],['Compras',['Roupas','Casa','Eletrônicos']],['Presentes',[]],['Impostos e taxas',[]],['Outros',[]]];
 const DEFAULT_INC=['Salário','Rendimentos','Outras receitas'];
 let S=load();
 function load(){
   let s;try{s=JSON.parse(localStorage.getItem(KEY))}catch(e){}
-  if(!s){s={dev:'',device:'',recs:{},own:{},seenFiles:{},lastPush:0,clientId:'',folderId:'',fileIds:{},lastSync:0};
+  if(!s){s={dev:'',device:'',recs:{},own:{},seenFiles:{},lastPush:0,clientId:DEFAULT_CLIENT_ID,folderId:'',fileIds:{},lastSync:0};
     s.device=(/Mobi|Android|iPhone/.test(navigator.userAgent)?'celular':/iPad|Tablet/.test(navigator.userAgent)?'tablet':'pc')+'-'+uid().slice(0,4);
     seed(s)}
+  if(!s.clientId)s.clientId=DEFAULT_CLIENT_ID;
   return s;
 }
 function seed(s){
