@@ -53,6 +53,7 @@ button.b.sm{padding:8px 14px;font-size:13px;min-height:40px}
 .day{font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--mut);margin:16px 0 2px}
 .stack{display:flex;height:10px;border-radius:5px;overflow:hidden;gap:2px;margin:4px 0 14px}
 .dot{width:10px;height:10px;border-radius:3px;flex:none}
+.tri{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}.tri>div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 8px}.tri span{display:block;font-size:12px;color:var(--mut);font-weight:600}.tri b{font-size:12.5px;font-weight:800;letter-spacing:-.02em;white-space:nowrap}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 @media(max-width:520px){.grid3{grid-template-columns:1fr}}
 .sub{margin-left:20px}
@@ -123,6 +124,27 @@ function txs(){return all('tx')}
 // Visão Gastos (competência): compras no dia da compra, valor total
 function gastosDoMes(m){const out={};txs().filter(t=>ym(t.data)===m&&t.kind!=='transf'&&t.valor<0).forEach(t=>{const ds=splitsOf(t);(ds.length?ds:[{cat:'',valor:t.valor}]).forEach(d=>{out[d.cat]=(out[d.cat]||0)+d.valor})});return out}
 function receitasDoMes(m){return txs().filter(t=>ym(t.data)===m&&t.kind!=='transf'&&t.valor>0).reduce((s,t)=>s+t.valor,0)}
+
+// Ressarcimento: categoria de ENTRADA mostrada à parte (não entra em Receita e não reduz Despesas).
+const ressCat=()=>all('cat').find(c=>c.ress)||all('cat').find(c=>c.nat==='receita'&&!c.pai&&norm(c.nome)==='ressarcimento')||null;
+function ensureRess(){const c=ressCat();if(!c)put({id:'cat-ressarcimento',t:'cat',nome:'Ressarcimento',pai:'',nat:'receita',ativa:true,ress:true,cor:'c5'});else if(!c.ress)put({...c,ress:true})}
+const isRess=id=>{const r=ressCat();if(!r||id===undefined||id==='')return false;const c=S.recs[resolveCat(id)];return !!c&&(c.id===r.id||c.pai===r.id)};
+const divisoes=t=>{const ds=splitsOf(t);return ds.length?ds:[{cat:'',valor:t.valor}]};
+// Totais do mês. modo 'gastos' = compra inteira no dia; 'caixa' = parcela na fatura.
+// receita = entradas exceto Ressarcimento; ress = entradas da categoria Ressarcimento; brutas = soma das saídas (negativo, sem abatimento).
+// saldo = receita + ressarcimento + saídas.
+function totaisMes(modo,m){
+  let receita=0,ress=0,brutas=0;const por={};
+  const pos=d=>{if(isRess(d.cat))ress+=d.valor;else receita+=d.valor};
+  const neg=(cat,v)=>{brutas+=v;por[cat]=(por[cat]||0)+v};
+  if(modo==='gastos'){
+    txs().filter(t=>ym(t.data)===m&&t.kind!=='transf').forEach(t=>{if(t.valor>0)divisoes(t).forEach(pos);else divisoes(t).forEach(d=>neg(d.cat,d.valor))});
+  }else{
+    txs().filter(t=>t.kind==='normal'&&ym(t.data)===m).forEach(t=>{if(t.valor>0)divisoes(t).forEach(pos);else divisoes(t).forEach(d=>neg(d.cat,d.valor))});
+    all('par').filter(p=>p.fatura===m).forEach(p=>{const c=S.recs[p.compra];if(!c||c.x)return;const ds=divisoes(c);const tot=c.valor||1;let acc=0;ds.forEach((d,i)=>{const v=i===ds.length-1?p.valor-acc:Math.round(p.valor*d.valor/tot);acc+=v;neg(d.cat,v)})});
+  }
+  return{receita,ress,brutas,saldo:receita+ress+brutas,por};
+}
 // Visão Caixa: lançamentos não-cartão no dia + parcelas na fatura
 function caixaDoMes(m){let ent=0,sai=0;const porCat={};
   txs().filter(t=>t.kind==='normal'&&ym(t.data)===m).forEach(t=>{if(t.valor>0)ent+=t.valor;else{sai+=t.valor;splitsOf(t).forEach(d=>{porCat[d.cat]=(porCat[d.cat]||0)+d.valor})}});
@@ -141,15 +163,18 @@ function monthBar(){return `<div class="monthbar"><button class="mb" data-a="pre
 const PAL=['--c0','--c1','--c2','--c3','--c4','--c5','--c6','--c7'];
 const catColor=id=>{const c=S.recs[id];if(c&&c.cor)return 'var(--'+c.cor+')';const pr=c&&c.pai&&S.recs[c.pai];if(pr&&pr.cor)return 'var(--'+pr.cor+')';const root=c&&c.pai?c.pai:id;let h=0;String(root||'').split('').forEach(ch=>h=(h*31+ch.charCodeAt(0))>>>0);return 'var('+PAL[h%PAL.length]+')'};
 const dayLabel=d=>{const t=today();if(d===t)return 'Hoje';const y=new Date();y.setDate(y.getDate()-1);const ys=y.getFullYear()+'-'+String(y.getMonth()+1).padStart(2,'0')+'-'+String(y.getDate()).padStart(2,'0');return d===ys?'Ontem':d.slice(8)+'/'+d.slice(5,7)};
-const heroHtml=(ent,sai)=>{const sd=ent+sai;const a=Math.abs(sd);const r=String(Math.floor(a/100)).replace(/\B(?=(\d{3})+(?!\d))/g,'.');const cs=String(a%100).padStart(2,'0');return `<div class="hero"><div class="mut" style="font-weight:600">${sd<0?'Faltou':'Sobrou'} este mês</div><div class="v ${sd<0?'neg':''}">${sd<0?'-':''}R$ ${r}<small>,${cs}</small></div><div class="row" style="margin-top:10px;flex-wrap:wrap"><span class="pill p">↑ ${brl(ent)}</span><span class="pill n">↓ ${brl(Math.abs(sai))}</span></div></div>`};
+const heroHtml=M=>{const sd=M.saldo;const a=Math.abs(sd);const r=String(Math.floor(a/100)).replace(/\B(?=(\d{3})+(?!\d))/g,'.');const cs=String(a%100).padStart(2,'0');
+  const desp=brl(-M.brutas);
+  return `<div class="hero"><div class="mut" style="font-weight:600">${sd<0?'Faltou':'Sobrou'} este mês</div><div class="v ${sd<0?'neg':''}">${sd<0?'-':''}R$ ${r}<small>,${cs}</small></div>
+  <div class="tri"><div><span>Receita</span><b class="pos">${brl(M.receita)}</b></div><div><span>Ressarcimento</span><b style="color:var(--c5)">${brl(M.ress)}</b></div><div><span>Despesas</span><b class="neg">${desp}</b></div></div>
+  <div class="mut" style="margin-top:8px">Saldo = receita + ressarcimento − despesas</div></div>`};
 function bindMonth(){const a=$('#app');a.querySelector('[data-a=prev]').onclick=()=>{month=addMonth(month,-1);render()};a.querySelector('[data-a=next]').onclick=()=>{month=addMonth(month,1);render()}}
 
 function vLanc(){
   const list=txs().filter(t=>ym(t.data)===month).sort((a,b)=>b.data.localeCompare(a.data)||b.u-a.u);
   const pars=all('par').filter(p=>p.fatura===month&&S.recs[p.compra]&&!S.recs[p.compra].x).sort((a,b)=>a.compra.localeCompare(b.compra));
   const rev=list.filter(t=>t.status==='revisar').length;
-  const gm=gastosDoMes(month);const sai=Object.values(gm).reduce((s,v)=>s+v,0);
-  let h=monthBar()+heroHtml(receitasDoMes(month),sai);
+  let h=monthBar()+heroHtml(totaisMes('gastos',month));
   if(rev)h+=`<div class="card mut">${rev} lançamento(s) a revisar neste mês.</div>`;
   h+=`<div class="row"><h2 class="sp" style="margin:0">Lançamentos</h2><button type="button" class="b s sm" id="go-imp">Importar extrato</button></div>`;
   if(!list.length)h+=`<div class="card mut" style="margin-top:10px">Nenhum lançamento em ${mLabel(month)}. Toque em + para adicionar.</div>`;
@@ -168,12 +193,11 @@ function vLanc(){
 
 function vResumo(){
   let h=monthBar()+`<div class="seg" style="margin-bottom:14px"><button type="button" data-m="gastos" class="${resumoModo==='gastos'?'on':''}">Gastos</button><button type="button" data-m="caixa" class="${resumoModo==='caixa'?'on':''}">Caixa</button></div>`;
-  let ent,sai,por;
-  if(resumoModo==='gastos'){por=gastosDoMes(month);ent=receitasDoMes(month);sai=Object.values(por).reduce((s,v)=>s+v,0)}else{const c=caixaDoMes(month);ent=c.ent;sai=c.sai;por=c.porCat}
-  h+=heroHtml(ent,sai);
+  const M=totaisMes(resumoModo,month);const por=M.por;
+  h+=heroHtml(M);
   const g={};Object.entries(por).forEach(([c,v])=>{const k=S.recs[c];const root=k&&k.pai?k.pai:c;(g[root]=g[root]||{tot:0,sub:{}});g[root].tot+=v;g[root].sub[c]=(g[root].sub[c]||0)+v});
   const rows=Object.entries(g).sort((a,b)=>a[1].tot-b[1].tot);const totAbs=Math.abs(rows.reduce((s,r)=>s+r[1].tot,0))||1;
-  h+=`<div class="card"><h2>Categorias</h2>`;
+  h+=`<div class="card"><h2>Despesas por categoria</h2>`;
   if(!rows.length)h+=`<div class="mut">Sem saídas neste mês.</div>`;
   else{h+=`<div class="stack">${rows.map(([root,o])=>`<div style="width:${Math.abs(o.tot)/totAbs*100}%;background:${catColor(root)}"></div>`).join('')}</div>`;
     rows.forEach(([root,o])=>{h+=`<div style="margin-bottom:12px"><div class="row"><span class="dot" style="background:${catColor(root)}"></span><div class="sp">${esc(root?(S.recs[root]||{nome:'?'}).nome:'Sem categoria')}</div><span class="mut">${Math.round(Math.abs(o.tot)/totAbs*100)}%</span><b style="min-width:100px;text-align:right">${brl(o.tot)}</b></div>`;
@@ -303,7 +327,7 @@ function vCats(){
     h+=`<div class="card"><h2>${tit}</h2>`;
     if(!roots.length)h+=`<div class="mut">Nenhuma categoria de ${tit.toLowerCase()}.</div>`;
     roots.forEach(r=>{
-      const row=(c,sub)=>`<div class="item" data-cat="${c.id}" style="cursor:pointer;${sub?'margin-left:22px;':''}${c.ativa===false?'opacity:.55;':''}"><span class="dot" style="background:${catColor(c.id)};width:14px;height:14px;border-radius:5px"></span><div class="sp" style="font-weight:${sub?500:600}">${esc(c.nome)}${c.ativa===false?'<span class="tag">inativa</span>':''}</div><span class="mut">${usoCat(c.id)} uso(s)</span></div>`;
+      const row=(c,sub)=>`<div class="item" data-cat="${c.id}" style="cursor:pointer;${sub?'margin-left:22px;':''}${c.ativa===false?'opacity:.55;':''}"><span class="dot" style="background:${catColor(c.id)};width:14px;height:14px;border-radius:5px"></span><div class="sp" style="font-weight:${sub?500:600}">${esc(c.nome)}${c.ativa===false?'<span class="tag">inativa</span>':''}${ressCat()&&ressCat().id===c.id?'<span class="tag">mostrada à parte</span>':''}</div><span class="mut">${usoCat(c.id)} uso(s)</span></div>`;
       h+=row(r,false);filhas(r.id).sort((a,b)=>a.nome.localeCompare(b.nome)).forEach(f=>{h+=row(f,true)});
     });
     h+=`</div>`});
@@ -313,19 +337,20 @@ function vCats(){
 }
 function editCat(id){
   const novo=!id;const c=id?S.recs[id]:{id:uid(),t:'cat',nome:'',pai:'',nat:'despesa',ativa:true,cor:''};
-  const usada=!novo&&usoTotal(c.id)>0;const temFilha=!novo&&filhas(c.id).length>0;
+  const ehRess=!novo&&ressCat()&&ressCat().id===c.id;
+  const usada=ehRess||(!novo&&usoTotal(c.id)>0);const temFilha=!novo&&filhas(c.id).length>0;
   const raizes=all('cat').filter(x=>!x.pai&&x.id!==c.id);
   const swatch=sel=>CORES.map(k=>`<button type="button" data-cor="${k}" aria-label="Cor ${k}" style="width:36px;height:36px;border-radius:12px;border:${sel===k?'3px solid var(--ink)':'1px solid var(--line)'};background:var(--${k});padding:0"></button>`).join('');
   let cor=c.cor||'';
   const d=dialog(`<h2>${novo?'Nova':'Editar'} categoria</h2>
     <label>Nome</label><input id="c-n" value="${esc(c.nome)}" autofocus>
     <label>Tipo</label><select id="c-nat" ${usada||c.pai?'disabled':''}><option value="despesa" ${c.nat==='despesa'?'selected':''}>Gasto</option><option value="receita" ${c.nat==='receita'?'selected':''}>Receita</option></select>
-    ${usada?'<div class="mut" style="margin-top:4px">Em uso: não dá para trocar entre gasto e receita.</div>':''}
-    <label>Dentro de</label><select id="c-p" ${temFilha?'disabled':''}><option value="">— nenhuma (categoria principal) —</option>${raizes.map(x=>`<option value="${x.id}" data-nat="${x.nat}" ${c.pai===x.id?'selected':''}>${esc(x.nome)} (${x.nat==='receita'?'receita':'gasto'})</option>`).join('')}</select>
+    ${ehRess?'<div class="mut" style="margin-top:4px">Categoria de entrada mostrada à parte da Receita no resumo (não reduz as Despesas). Pode renomear e trocar a cor, mas não excluir.</div>':usada?'<div class="mut" style="margin-top:4px">Em uso: não dá para trocar entre gasto e receita.</div>':''}
+    <label>Dentro de</label><select id="c-p" ${temFilha||ehRess?'disabled':''}><option value="">— nenhuma (categoria principal) —</option>${raizes.map(x=>`<option value="${x.id}" data-nat="${x.nat}" ${c.pai===x.id?'selected':''}>${esc(x.nome)} (${x.nat==='receita'?'receita':'gasto'})</option>`).join('')}</select>
     ${temFilha?'<div class="mut" style="margin-top:4px">Tem subcategorias: não pode ficar dentro de outra.</div>':''}
     <label>Cor</label><div id="c-cores" class="row" style="flex-wrap:wrap;gap:8px">${swatch(cor)}</div>
     <label style="margin-top:14px"><input type="checkbox" id="c-a" style="width:auto" ${c.ativa!==false?'checked':''}> Ativa (aparece na escolha de categoria)</label>
-    ${novo?'':'<div style="margin-top:14px"><button type="button" class="b d sm" id="c-del">Excluir…</button></div>'}`,
+    ${novo||ehRess?'':'<div style="margin-top:14px"><button type="button" class="b d sm" id="c-del">Excluir…</button></div>'}`,
   d=>{
     const n=d.querySelector('#c-n').value.trim();if(!n){alert('Informe o nome.');return false}
     const pai=d.querySelector('#c-p').value;
@@ -333,7 +358,7 @@ function editCat(id){
     if(!usada&&!pai&&!novo&&nat!==c.nat){/* troca de tipo livre, filhas acompanham abaixo */}
     const igual=all('cat').find(x=>x.id!==c.id&&(x.pai||'')===pai&&norm(x.nome)===norm(n));
     if(igual){alert('Já existe uma categoria com esse nome neste nível.');return false}
-    put({...c,nome:n,pai,nat,cor,ativa:d.querySelector('#c-a').checked});
+    put({...c,nome:n,pai,nat,cor,ativa:ehRess?true:d.querySelector('#c-a').checked});
     if(!novo&&nat!==c.nat)filhas(c.id).forEach(f=>put({...f,nat}));
   });
   d.querySelector('#c-p').onchange=e=>{const o=e.target.selectedOptions[0];const sel=d.querySelector('#c-nat');if(o&&o.dataset.nat){sel.value=o.dataset.nat;sel.disabled=true}else sel.disabled=!!usada};
@@ -342,7 +367,7 @@ function editCat(id){
 }
 // Excluir: nunca apaga lançamento nem deixa sem categoria. Em uso ou com subcategorias, pergunta para onde mover.
 function delCat(id){
-  const c=S.recs[id];const fi=filhas(id);const uso=usoTotal(id);
+  const c=S.recs[id];if(ressCat()&&ressCat().id===id){alert('Ressarcimento não pode ser excluída: é a categoria que o resumo mostra à parte da Receita.');return}const fi=filhas(id);const uso=usoTotal(id);
   const regras=userRules().filter(r=>r.acao==='cat'&&(r.cat===id||fi.some(f=>f.id===r.cat))).length;
   if(!uso&&!fi.length&&!regras){if(confirm('Excluir a categoria "'+c.nome+'"?')){put({...c,x:true});render()}return}
   const ids=new Set([id,...fi.map(f=>f.id)]);
@@ -468,7 +493,7 @@ function analyseImp(){
     if(it.dup)it.incl=false;
   });
 }
-function catOptsFor(valor,sel,nome){const lista=cats(valor>0?'receita':'despesa');const extra=sel&&nome&&!lista.some(c=>c.id===sel)?`<option value="${sel}" selected>${esc(nome)} (nova)</option>`:'';return `<option value="">— sem categoria (revisar depois) —</option>`+extra+cats(valor>0?'receita':'despesa').map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(c.pai?'   '+c.nome:c.nome)}</option>`).join('')}
+function catOptsFor(valor,sel,nome){let lista=cats(valor>0?'receita':'despesa');const rc=ressCat();if(valor>0&&rc){lista=[rc,...lista.filter(c=>c.id!==rc.id)]}const extra=sel&&nome&&!lista.some(c=>c.id===sel)?`<option value="${sel}" selected>${esc(nome)} (nova)</option>`:'';return `<option value="">— sem categoria (revisar depois) —</option>`+extra+cats(valor>0?'receita':'despesa').map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(c.pai?'   '+c.nome:c.nome)}${valor>0&&ressCat()&&c.id===ressCat().id?' (ressarcimento)':''}</option>`).join('')}
 function vImp(){
   const A=$('#app');
   if(!imp){
@@ -589,9 +614,10 @@ async function syncNow(interactive){
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 window.addEventListener('online',()=>syncNow(false));
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.clientId&&tok)syncNow(false)});
+ensureRess();
 render();
 if(S.clientId&&localStorage.getItem('fin.hint'))setTimeout(()=>syncNow(false),500);
-window.__fin={S:()=>S,saveForm:()=>saveForm(),defaultParcelas,caixaDoMes,gastosDoMes,faturaInicial,merge};
+window.__fin={totaisMes,S:()=>S,saveForm:()=>saveForm(),defaultParcelas,caixaDoMes,gastosDoMes,faturaInicial,merge};
 </script>
 </body>
 </html>
