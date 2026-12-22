@@ -132,14 +132,14 @@ function caixaDoMes(m){let ent=0,sai=0;const porCat={};
 /* ====== roteamento / UI ====== */
 let view='lanc',month=ym(today()),resumoModo='gastos',form=null;
 const VIEWS=[['lanc','Início'],['resumo','Resumo'],['novo','+'],['contas','Contas'],['cfg','Ajustes']];
-function nav(){ $('#nav').innerHTML=VIEWS.map(([k,l])=>`<button type="button" data-v="${k}" ${k==='novo'?'aria-label="Novo lançamento"':''} class="${view===k?'on':''} ${k==='novo'?'add':''}">${l}</button>`).join('');
+function nav(){ $('#nav').innerHTML=VIEWS.map(([k,l])=>`<button type="button" data-v="${k}" ${k==='novo'?'aria-label="Novo lançamento"':''} class="${(view===k||(k==='contas'&&view==='cats'))?'on':''} ${k==='novo'?'add':''}">${l}</button>`).join('');
   $('#nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.v==='novo')form=newForm();if(b.dataset.v!=='imp')imp=null;view=b.dataset.v;render()}}
-function render(){nav();({lanc:vLanc,resumo:vResumo,novo:vNovo,contas:vContas,cfg:vCfg,imp:vImp})[view]();syncBadge()}
+function render(){nav();({lanc:vLanc,resumo:vResumo,novo:vNovo,contas:vContas,cats:vCats,cfg:vCfg,imp:vImp})[view]();syncBadge()}
 
 function monthBar(){return `<div class="monthbar"><button class="mb" data-a="prev" type="button" aria-label="Mês anterior">‹</button><div class="lab">${mLabel(month)}</div><button class="mb" data-a="next" type="button" aria-label="Próximo mês">›</button></div>`}
 
 const PAL=['--c0','--c1','--c2','--c3','--c4','--c5','--c6','--c7'];
-const catColor=id=>{const c=S.recs[id];const root=c&&c.pai?c.pai:id;let h=0;String(root||'').split('').forEach(ch=>h=(h*31+ch.charCodeAt(0))>>>0);return 'var('+PAL[h%PAL.length]+')'};
+const catColor=id=>{const c=S.recs[id];if(c&&c.cor)return 'var(--'+c.cor+')';const pr=c&&c.pai&&S.recs[c.pai];if(pr&&pr.cor)return 'var(--'+pr.cor+')';const root=c&&c.pai?c.pai:id;let h=0;String(root||'').split('').forEach(ch=>h=(h*31+ch.charCodeAt(0))>>>0);return 'var('+PAL[h%PAL.length]+')'};
 const dayLabel=d=>{const t=today();if(d===t)return 'Hoje';const y=new Date();y.setDate(y.getDate()-1);const ys=y.getFullYear()+'-'+String(y.getMonth()+1).padStart(2,'0')+'-'+String(y.getDate()).padStart(2,'0');return d===ys?'Ontem':d.slice(8)+'/'+d.slice(5,7)};
 const heroHtml=(ent,sai)=>{const sd=ent+sai;const a=Math.abs(sd);const r=String(Math.floor(a/100)).replace(/\B(?=(\d{3})+(?!\d))/g,'.');const cs=String(a%100).padStart(2,'0');return `<div class="hero"><div class="mut" style="font-weight:600">${sd<0?'Faltou':'Sobrou'} este mês</div><div class="v ${sd<0?'neg':''}">${sd<0?'-':''}R$ ${r}<small>,${cs}</small></div><div class="row" style="margin-top:10px;flex-wrap:wrap"><span class="pill p">↑ ${brl(ent)}</span><span class="pill n">↓ ${brl(Math.abs(sai))}</span></div></div>`};
 function bindMonth(){const a=$('#app');a.querySelector('[data-a=prev]').onclick=()=>{month=addMonth(month,-1);render()};a.querySelector('[data-a=next]').onclick=()=>{month=addMonth(month,1);render()}}
@@ -267,17 +267,13 @@ function delTx(id){const t=S.recs[id];put({...t,x:true});parcelasDe(id).forEach(
 
 /* ---- contas e categorias ---- */
 function vContas(){
-  let h=`<div class="card"><h2>Contas e cartões</h2>`;
+  let h=subTabs('contas')+`<div class="card"><h2>Contas e cartões</h2>`;
   const all_=all('acc').sort((a,b)=>a.nome.localeCompare(b.nome));
   all_.forEach(a=>{h+=`<div class="item" data-acc="${a.id}" style="cursor:pointer"><div class="sp"><div>${esc(a.nome)}${a.ativa===false?'<span class="tag">inativa</span>':''}</div><div class="mut">${esc(a.banco||'')} · ${a.tipo}${a.tipo==='cartao'?` · fecha dia ${a.fechamento||'?'} · vence dia ${a.vencimento||'?'}`:''}</div></div><div class="mut">editar</div></div>`});
   h+=`<div class="row" style="margin-top:10px;flex-wrap:wrap"><button type="button" class="b" id="add-acc">+ Nova conta ou cartão</button><button type="button" class="b s" id="acc-imp">Importar extrato</button></div></div>`;
-  h+=`<div class="card"><h2>Categorias</h2>`;
-  cats().forEach(c=>{h+=`<div class="item" data-cat="${c.id}" style="cursor:pointer"><div class="sp ${c.pai?'sub':''}">${esc(c.nome)}</div><span class="tag">${c.nat}</span></div>`});
-  h+=`<div class="row" style="margin-top:10px"><button type="button" class="b" id="add-cat">+ Nova categoria</button></div></div>`;
-  $('#app').innerHTML=h;
-  $('#add-acc').onclick=()=>editAcc();$('#acc-imp').onclick=()=>{imp=null;view='imp';render()};$('#add-cat').onclick=()=>editCat();
+  $('#app').innerHTML=h;bindSubTabs();
+  $('#add-acc').onclick=()=>editAcc();$('#acc-imp').onclick=()=>{imp=null;view='imp';render()};
   $('#app').querySelectorAll('[data-acc]').forEach(e=>e.onclick=()=>editAcc(e.dataset.acc));
-  $('#app').querySelectorAll('[data-cat]').forEach(e=>e.onclick=()=>editCat(e.dataset.cat));
 }
 function dialog(html,onOk,onDel){
   const d=document.createElement('dialog');d.style.cssText='border:0;border-radius:12px;padding:16px;width:min(420px,92vw)';
@@ -286,14 +282,91 @@ function dialog(html,onOk,onDel){
   d.querySelector('#dg-c').onclick=()=>{d.close();d.remove()};
   d.querySelector('#dg-ok').onclick=()=>{if(onOk(d)!==false){d.close();d.remove();render()}};
   if(onDel)d.querySelector('#dg-del').onclick=()=>{if(confirm('Excluir?')){onDel();d.close();d.remove();render()}};
+  return d;
 }
 function editAcc(id){const a=id?S.recs[id]:{id:uid(),t:'acc',nome:'',banco:'',tipo:'corrente',ativa:true};
   dialog(`<h2>${id?'Editar':'Nova'} conta</h2><label>Nome</label><input id="a-n" value="${esc(a.nome)}" placeholder="Ex.: Nubank cartão"><label>Banco</label><input id="a-b" value="${esc(a.banco)}"><label>Tipo</label><select id="a-t">${['corrente','cartao','investimento','dinheiro'].map(t=>`<option value="${t}" ${a.tipo===t?'selected':''}>${t==='cartao'?'cartão de crédito':t}</option>`).join('')}</select><div class="row"><div class="sp"><label>Dia de fechamento</label><input id="a-f" type="number" min="1" max="31" value="${a.fechamento||''}"></div><div class="sp"><label>Dia de vencimento</label><input id="a-v" type="number" min="1" max="31" value="${a.vencimento||''}"></div></div><label><input type="checkbox" id="a-ativa" style="width:auto" ${a.ativa!==false?'checked':''}> Ativa</label>`,
   d=>{const n=d.querySelector('#a-n').value.trim();if(!n){alert('Informe o nome.');return false}put({...a,nome:n,banco:d.querySelector('#a-b').value.trim(),tipo:d.querySelector('#a-t').value,fechamento:d.querySelector('#a-f').value,vencimento:d.querySelector('#a-v').value,ativa:d.querySelector('#a-ativa').checked})},
   id&&!txs().some(t=>t.conta===id)?()=>put({...a,x:true}):null)}
-function editCat(id){const c=id?S.recs[id]:{id:uid(),t:'cat',nome:'',pai:'',nat:'despesa',ativa:true};
-  dialog(`<h2>${id?'Editar':'Nova'} categoria</h2><label>Nome</label><input id="c-n" value="${esc(c.nome)}"><label>Dentro de</label><select id="c-p"><option value="">— nenhuma (principal) —</option>${all('cat').filter(x=>!x.pai&&x.id!==c.id).map(x=>`<option value="${x.id}" ${c.pai===x.id?'selected':''}>${esc(x.nome)}</option>`).join('')}</select><label>Natureza</label><select id="c-nat"><option value="despesa" ${c.nat==='despesa'?'selected':''}>despesa</option><option value="receita" ${c.nat==='receita'?'selected':''}>receita</option></select><label><input type="checkbox" id="c-a" style="width:auto" ${c.ativa!==false?'checked':''}> Ativa</label>`,
-  d=>{const n=d.querySelector('#c-n').value.trim();if(!n){alert('Informe o nome.');return false}const pai=d.querySelector('#c-p').value;put({...c,nome:n,pai,nat:pai?S.recs[pai].nat:d.querySelector('#c-nat').value,ativa:d.querySelector('#c-a').checked})})}
+/* ---- categorias ---- */
+const CORES=['c0','c1','c2','c3','c4','c5','c6','c7'];
+const subTabs=ativo=>`<div class="seg" style="margin:6px 0 14px"><button type="button" data-st="contas" class="${ativo==='contas'?'on':''}">Contas</button><button type="button" data-st="cats" class="${ativo==='cats'?'on':''}">Categorias</button></div>`;
+const bindSubTabs=()=>$('#app').querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{view=b.dataset.st;render()});
+const resolveCat=id=>{let c=S.recs[id],n=0;while(c&&c.x&&c.para&&n++<8){id=c.para;c=S.recs[id]}return id};
+const usoCat=id=>txs().filter(t=>splitsOf(t).some(d=>d.cat===id)).length;
+const filhas=id=>all('cat').filter(c=>c.pai===id);
+const usoTotal=id=>usoCat(id)+filhas(id).reduce((s,f)=>s+usoCat(f.id),0);
+function vCats(){
+  let h=subTabs('cats')+`<div class="row" style="margin-bottom:12px"><div class="mut sp">Toque numa categoria para editar, trocar a cor ou excluir.</div><button type="button" class="b sm" id="add-cat">+ Nova</button></div>`;
+  [['despesa','Gastos'],['receita','Receitas']].forEach(([nat,tit])=>{
+    const roots=all('cat').filter(c=>!c.pai&&c.nat===nat).sort((a,b)=>a.nome.localeCompare(b.nome));
+    h+=`<div class="card"><h2>${tit}</h2>`;
+    if(!roots.length)h+=`<div class="mut">Nenhuma categoria de ${tit.toLowerCase()}.</div>`;
+    roots.forEach(r=>{
+      const row=(c,sub)=>`<div class="item" data-cat="${c.id}" style="cursor:pointer;${sub?'margin-left:22px;':''}${c.ativa===false?'opacity:.55;':''}"><span class="dot" style="background:${catColor(c.id)};width:14px;height:14px;border-radius:5px"></span><div class="sp" style="font-weight:${sub?500:600}">${esc(c.nome)}${c.ativa===false?'<span class="tag">inativa</span>':''}</div><span class="mut">${usoCat(c.id)} uso(s)</span></div>`;
+      h+=row(r,false);filhas(r.id).sort((a,b)=>a.nome.localeCompare(b.nome)).forEach(f=>{h+=row(f,true)});
+    });
+    h+=`</div>`});
+  $('#app').innerHTML=h;bindSubTabs();
+  $('#add-cat').onclick=()=>editCat();
+  $('#app').querySelectorAll('[data-cat]').forEach(e=>e.onclick=()=>editCat(e.dataset.cat));
+}
+function editCat(id){
+  const novo=!id;const c=id?S.recs[id]:{id:uid(),t:'cat',nome:'',pai:'',nat:'despesa',ativa:true,cor:''};
+  const usada=!novo&&usoTotal(c.id)>0;const temFilha=!novo&&filhas(c.id).length>0;
+  const raizes=all('cat').filter(x=>!x.pai&&x.id!==c.id);
+  const swatch=sel=>CORES.map(k=>`<button type="button" data-cor="${k}" aria-label="Cor ${k}" style="width:36px;height:36px;border-radius:12px;border:${sel===k?'3px solid var(--ink)':'1px solid var(--line)'};background:var(--${k});padding:0"></button>`).join('');
+  let cor=c.cor||'';
+  const d=dialog(`<h2>${novo?'Nova':'Editar'} categoria</h2>
+    <label>Nome</label><input id="c-n" value="${esc(c.nome)}" autofocus>
+    <label>Tipo</label><select id="c-nat" ${usada||c.pai?'disabled':''}><option value="despesa" ${c.nat==='despesa'?'selected':''}>Gasto</option><option value="receita" ${c.nat==='receita'?'selected':''}>Receita</option></select>
+    ${usada?'<div class="mut" style="margin-top:4px">Em uso: não dá para trocar entre gasto e receita.</div>':''}
+    <label>Dentro de</label><select id="c-p" ${temFilha?'disabled':''}><option value="">— nenhuma (categoria principal) —</option>${raizes.map(x=>`<option value="${x.id}" data-nat="${x.nat}" ${c.pai===x.id?'selected':''}>${esc(x.nome)} (${x.nat==='receita'?'receita':'gasto'})</option>`).join('')}</select>
+    ${temFilha?'<div class="mut" style="margin-top:4px">Tem subcategorias: não pode ficar dentro de outra.</div>':''}
+    <label>Cor</label><div id="c-cores" class="row" style="flex-wrap:wrap;gap:8px">${swatch(cor)}</div>
+    <label style="margin-top:14px"><input type="checkbox" id="c-a" style="width:auto" ${c.ativa!==false?'checked':''}> Ativa (aparece na escolha de categoria)</label>
+    ${novo?'':'<div style="margin-top:14px"><button type="button" class="b d sm" id="c-del">Excluir…</button></div>'}`,
+  d=>{
+    const n=d.querySelector('#c-n').value.trim();if(!n){alert('Informe o nome.');return false}
+    const pai=d.querySelector('#c-p').value;
+    let nat=pai?S.recs[pai].nat:d.querySelector('#c-nat').value;
+    if(!usada&&!pai&&!novo&&nat!==c.nat){/* troca de tipo livre, filhas acompanham abaixo */}
+    const igual=all('cat').find(x=>x.id!==c.id&&(x.pai||'')===pai&&norm(x.nome)===norm(n));
+    if(igual){alert('Já existe uma categoria com esse nome neste nível.');return false}
+    put({...c,nome:n,pai,nat,cor,ativa:d.querySelector('#c-a').checked});
+    if(!novo&&nat!==c.nat)filhas(c.id).forEach(f=>put({...f,nat}));
+  });
+  d.querySelector('#c-p').onchange=e=>{const o=e.target.selectedOptions[0];const sel=d.querySelector('#c-nat');if(o&&o.dataset.nat){sel.value=o.dataset.nat;sel.disabled=true}else sel.disabled=!!usada};
+  d.querySelector('#c-cores').onclick=e=>{const b=e.target.closest('[data-cor]');if(!b)return;cor=cor===b.dataset.cor?'':b.dataset.cor;d.querySelector('#c-cores').innerHTML=swatch(cor)};
+  const del=d.querySelector('#c-del');if(del)del.onclick=()=>{d.close();d.remove();delCat(c.id)};
+}
+// Excluir: nunca apaga lançamento nem deixa sem categoria. Em uso ou com subcategorias, pergunta para onde mover.
+function delCat(id){
+  const c=S.recs[id];const fi=filhas(id);const uso=usoTotal(id);
+  const regras=userRules().filter(r=>r.acao==='cat'&&(r.cat===id||fi.some(f=>f.id===r.cat))).length;
+  if(!uso&&!fi.length&&!regras){if(confirm('Excluir a categoria "'+c.nome+'"?')){put({...c,x:true});render()}return}
+  const ids=new Set([id,...fi.map(f=>f.id)]);
+  const alvos=all('cat').filter(x=>x.nat===c.nat&&!ids.has(x.id)&&x.ativa!==false).sort((a,b)=>catName(a.id).localeCompare(catName(b.id)));
+  if(!alvos.length){alert('Crie antes outra categoria do mesmo tipo para receber os lançamentos.');return}
+  const partes=[];if(uso)partes.push(uso+' lançamento(s)');if(fi.length)partes.push(fi.length+' subcategoria(s)');if(regras)partes.push(regras+' regra(s) do importador');
+  const d=dialog(`<h2>Excluir "${esc(c.nome)}"</h2><div class="mut">Esta categoria tem ${partes.join(', ')}. Eles vão para a categoria que você escolher; nada é apagado.</div>
+    <label>Mover para</label><select id="d-alvo"><option value="">— escolha —</option>${alvos.map(x=>`<option value="${x.id}">${esc(catName(x.id))}</option>`).join('')}</select>`,
+  d=>{
+    const alvo=d.querySelector('#d-alvo').value;if(!alvo){alert('Escolha a categoria de destino.');return false}
+    // lançamentos: troca a categoria nas divisões e junta divisões que ficaram iguais
+    txs().filter(t=>splitsOf(t).some(x=>ids.has(x.cat))).forEach(t=>{
+      const nd=[];splitsOf(t).forEach(x=>{const cat=ids.has(x.cat)?alvo:x.cat;const j=nd.find(y=>y.cat===cat);if(j){j.valor+=x.valor;if(x.nota&&!j.nota)j.nota=x.nota}else nd.push({...x,cat})});
+      put({...t,div:nd})});
+    // regras do importador que apontavam para a categoria
+    userRules().filter(r=>r.acao==='cat'&&ids.has(r.cat)).forEach(r=>put({...r,cat:alvo}));
+    // subcategorias sobem para o destino (nunca mais de dois níveis)
+    const at=S.recs[alvo];const paiNovo=at.pai?at.pai:alvo;
+    fi.forEach(f=>{const nome=f.nome;const dup=all('cat').find(x=>x.id!==f.id&&x.pai===paiNovo&&norm(x.nome)===norm(nome));
+      if(dup){put({...f,x:true,para:dup.id})}else put({...f,pai:paiNovo,nat:c.nat})});
+    put({...c,x:true,para:alvo});
+  });
+  d.querySelector('#dg-ok').textContent='Mover e excluir';
+}
 
 /* ---- ajustes ---- */
 function vCfg(){
@@ -357,11 +430,11 @@ const BUILTIN=[ // texto do extrato (já normalizado) → ação. Só padrões d
 ];
 const getTitular=()=>{const r=S.recs['cfg-titular'];return r&&!r.x?norm(r.nome):''};
 const userRules=()=>all('rule');
-function ensureCat(id,nome,nat){if(!S.recs[id]||S.recs[id].x)put({id,t:'cat',nome,pai:'',nat,ativa:true});return id}
+function ensureCat(id,nome,nat){id=resolveCat(id);if(!S.recs[id]||S.recs[id].x)put({id,t:'cat',nome,pai:'',nat,ativa:true});return id}
 function classify(it){
   const m=norm(it.memo);
-  for(const r of userRules()){if(r.pat&&m.includes(r.pat)){return r.acao==='transf'?{tipo:'transf',nota:'regra sua'}:r.acao==='terceiro'?{tipo:'normal',cat:'cat-receitas-de-terceiros',catNome:'Receitas de terceiros',nat:'receita',nota:'terceiros (regra sua)'}:{tipo:'normal',cat:r.cat,nota:'regra sua'}}}
-  for(const r of BUILTIN){if(m.includes(r.pat)){return r.acao==='transf'?{tipo:'transf',nota:r.nota}:{tipo:'normal',cat:r.cat,catNome:r.nome,nat:r.nat,nota:r.nota}}}
+  for(const r of userRules()){if(r.pat&&m.includes(r.pat)){return r.acao==='transf'?{tipo:'transf',nota:'regra sua'}:r.acao==='terceiro'?{tipo:'normal',cat:resolveCat('cat-receitas-de-terceiros'),catNome:'Receitas de terceiros',nat:'receita',nota:'terceiros (regra sua)'}:{tipo:'normal',cat:resolveCat(r.cat),nota:'regra sua'}}}
+  for(const r of BUILTIN){if(m.includes(r.pat)){return r.acao==='transf'?{tipo:'transf',nota:r.nota}:{tipo:'normal',cat:resolveCat(r.cat),catNome:r.nome,nat:r.nat,nota:r.nota}}}
   const t=getTitular(),nm=nameOf(it.memo);
   if(t&&nm.length>=12&&t.startsWith(nm))return{tipo:'transf',nota:'Pix entre contas suas'};
   return{tipo:'normal',cat:'',nota:''};
