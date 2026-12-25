@@ -157,10 +157,10 @@ function caixaDoMes(m){let ent=0,sai=0;const porCat={};
 
 /* ====== roteamento / UI ====== */
 let view='lanc',month=ym(today()),resumoModo='gastos',form=null;
-const VIEWS=[['lanc','Início'],['resumo','Resumo'],['novo','+'],['contas','Contas'],['cfg','Ajustes']];
+const VIEWS=[['lanc','Início'],['resumo','Resumo'],['painel','Painéis'],['novo','+'],['contas','Contas'],['cfg','Ajustes']];
 function nav(){ $('#nav').innerHTML=VIEWS.map(([k,l])=>`<button type="button" data-v="${k}" ${k==='novo'?'aria-label="Novo lançamento"':''} class="${(view===k||(k==='contas'&&view==='cats'))?'on':''} ${k==='novo'?'add':''}">${l}</button>`).join('');
   $('#nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.v==='novo')form=newForm();if(b.dataset.v!=='imp')imp=null;view=b.dataset.v;render()}}
-function render(){nav();({lanc:vLanc,resumo:vResumo,novo:vNovo,contas:vContas,cats:vCats,cfg:vCfg,imp:vImp})[view]();syncBadge()}
+function render(){nav();({lanc:vLanc,resumo:vResumo,painel:vPainel,novo:vNovo,contas:vContas,cats:vCats,cfg:vCfg,imp:vImp})[view]();syncBadge()}
 
 function monthBar(){return `<div class="monthbar"><button class="mb" data-a="prev" type="button" aria-label="Mês anterior">‹</button><div class="lab">${mLabel(month)}</div><button class="mb" data-a="next" type="button" aria-label="Próximo mês">›</button></div>`}
 
@@ -210,6 +210,115 @@ function vResumo(){
   h+=`</div><div class="mut">${resumoModo==='gastos'?'Gastos: compra no cartão conta inteira no dia da compra.':'Caixa: compra no cartão conta parcela a parcela, na fatura de cada uma.'}</div>`;
   $('#app').innerHTML=h;bindMonth();
   $('#app').querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{resumoModo=b.dataset.m;render()});
+}
+
+/* ====== painéis (gráficos SVG, sem biblioteca) ====== */
+let pan={tab:'fluxo',per:12,sel:null};
+const kfmt=c=>{const a=Math.abs(c)/100;return(c<0?'-':'')+(a>=1e6?(a/1e6).toFixed(1).replace('.',',')+' mi':a>=1e3?Math.round(a/1e3)+' mil':Math.round(a))};
+const mShort=m=>MESES[Number(m.slice(5))-1]+(m.slice(5)==='01'?"'"+m.slice(2,4):'');
+function monthSpan(){
+  const ms=txs().map(t=>ym(t.data));all('par').forEach(p=>{if(p.fatura)ms.push(p.fatura)});
+  const min=ms.length?ms.reduce((a,b)=>a<b?a:b):ym(today());const max=ms.concat([ym(today())]).reduce((a,b)=>a>b?a:b);
+  const out=[];for(let m=min;m<=max;m=addMonth(m,1))out.push(m);return out;
+}
+function periodMonths(all_){return pan.per==='all'?all_:all_.slice(-pan.per)}
+function fluxoSeries(){
+  const all_=monthSpan();let acc=0;
+  const rows=all_.map(m=>{const T=totaisMes(resumoModo,m);acc+=T.saldo;return{m,rec:T.receita,ress:T.ress,desp:-T.brutas,saldo:T.saldo,acum:acc,por:T.por}});
+  return{rows,vis:periodMonths(all_)};
+}
+function invSeries(){
+  const all_=monthSpan();let acc=0;
+  const rows=all_.map(m=>{const T=totaisMes('gastos',m);const ap=-T.aplic,bx=T.baixa;acc+=ap-bx;return{m,ap,bx,liq:ap-bx,acum:acc}});
+  return{rows,vis:periodMonths(all_)};
+}
+const svgWrap=(W,H,body)=>`<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:640px;height:auto;display:block;font-family:inherit" role="img">${body}</svg>`;
+function axes(W,H,pl,pr,pt,pb,lo,hi,rows){
+  const y=v=>pt+(hi-v)/(hi-lo||1)*(H-pt-pb);
+  const n=rows.length,slot=(W-pl-pr)/n,cx=i=>pl+slot*(i+.5);
+  let s=`<line x1="${pl}" x2="${W-pr}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line)"/>`;
+  [hi,lo].filter(v=>v!==0).forEach(v=>{s+=`<line x1="${pl}" x2="${W-pr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-dasharray="2 3"/><text x="${pl-4}" y="${y(v)+3}" text-anchor="end" font-size="9" fill="var(--mut)">${kfmt(v)}</text>`});
+  s+=`<text x="${pl-4}" y="${y(0)+3}" text-anchor="end" font-size="9" fill="var(--mut)">0</text>`;
+  const step=n>14?3:n>8?2:1;
+  rows.forEach((r,i)=>{if(i%step===0||i===n-1&&step===1)s+=`<text x="${cx(i)}" y="${H-6}" text-anchor="middle" font-size="9" fill="var(--mut)">${mShort(r.m)}</text>`});
+  return{y,slot,cx,s};
+}
+// barras agrupadas: cada coluna tem pilhas [{v,c}] (v>=0). Retorna svg
+function barsChart(rows,groups,sel,onKey){
+  const W=360,H=170,pl=40,pr=6,pt=10,pb=20;
+  const hi=Math.max(1,...rows.map(r=>Math.max(...groups.map(g=>g.stack(r).reduce((a,x)=>a+x.v,0)))))*1.08;
+  const A=axes(W,H,pl,pr,pt,pb,0,hi,rows);let s=A.s,bw=Math.min(18,A.slot*.7/groups.length);
+  rows.forEach((r,i)=>{
+    if(r.m===sel)s+=`<rect x="${A.cx(i)-A.slot/2}" y="${pt-4}" width="${A.slot}" height="${H-pt-pb+4}" rx="6" fill="var(--chip)"/>`;
+    groups.forEach((g,gi)=>{let base=0;const x=A.cx(i)-bw*groups.length/2+gi*bw;g.stack(r).forEach(st=>{if(st.v<=0)return;const y0=A.y(base+st.v),h=A.y(base)-y0;s+=`<rect x="${x+.5}" y="${y0}" width="${bw-1}" height="${Math.max(h,1)}" rx="2" fill="${st.c}"/>`;base+=st.v})});
+    s+=`<rect data-m="${r.m}" x="${A.cx(i)-A.slot/2}" y="0" width="${A.slot}" height="${H}" fill="transparent" style="cursor:pointer"/>`});
+  return svgWrap(W,H,s);
+}
+function linesChart(rows,lines,sel){
+  const W=360,H=150,pl=40,pr=6,pt=10,pb=20;
+  const vals=rows.flatMap(r=>lines.map(l=>r[l.k]));const lo=Math.min(0,...vals),hi=Math.max(0,...vals)||1;
+  const A=axes(W,H,pl,pr,pt,pb,lo*1.08,hi*1.08,rows);let s=A.s;
+  rows.forEach((r,i)=>{if(r.m===sel)s+=`<rect x="${A.cx(i)-A.slot/2}" y="${pt-4}" width="${A.slot}" height="${H-pt-pb+4}" rx="6" fill="var(--chip)" opacity=".7"/>`});
+  lines.forEach(l=>{
+    const pts=rows.map((r,i)=>[A.cx(i),A.y(r[l.k])]);
+    if(l.dots)pts.forEach(p=>s+=`<circle cx="${p[0]}" cy="${p[1]}" r="2.6" fill="${l.c}"/>`);
+    s+=`<polyline fill="none" stroke="${l.c}" stroke-width="${l.w||2}" ${l.dash?'stroke-dasharray="3 3"':''} stroke-linejoin="round" points="${pts.map(p=>p.join(',')).join(' ')}"/>`;
+    if(!l.dots&&pts.length)s+=`<circle cx="${pts[pts.length-1][0]}" cy="${pts[pts.length-1][1]}" r="3" fill="${l.c}"/>`});
+  rows.forEach((r,i)=>s+=`<rect data-m="${r.m}" x="${A.cx(i)-A.slot/2}" y="0" width="${A.slot}" height="${H}" fill="transparent" style="cursor:pointer"/>`);
+  return svgWrap(W,H,s);
+}
+function legend(items){return `<div class="row" style="flex-wrap:wrap;gap:6px 14px;margin:8px 0 2px">${items.map(([c,t])=>`<span class="mut" style="display:inline-flex;align-items:center;gap:6px"><span class="dot" style="background:${c}"></span>${t}</span>`).join('')}</div>`}
+// cascata do mês: receita, ressarcimento, despesas por categoria, sobra
+function waterfall(T){
+  const g={};Object.entries(T.por).forEach(([c,v])=>{const k=S.recs[c];const root=k&&k.pai?k.pai:c;g[root]=(g[root]||0)+v});
+  let cats=Object.entries(g).sort((a,b)=>a[1]-b[1]).map(([c,v])=>({l:c?(S.recs[c]||{nome:'?'}).nome:'Sem categoria',v,c:catColor(c)}));
+  if(cats.length>7){const rest=cats.slice(6).reduce((a,x)=>a+x.v,0);cats=cats.slice(0,6).concat([{l:'Outras',v:rest,c:'var(--c4)'}])}
+  const steps=[{l:'Receita',v:T.receita,c:'var(--g)'}];if(T.ress)steps.push({l:'Ressarcimento',v:T.ress,c:'var(--c5)'});
+  steps.push(...cats);
+  let cur=0;const bars=steps.map(s=>{const a=cur;cur+=s.v;return{...s,a,b:cur}});
+  const lo=Math.min(0,...bars.map(b=>Math.min(b.a,b.b))),hi=Math.max(0,...bars.map(b=>Math.max(b.a,b.b)));
+  const W=360,lw=100,vw=64,rh=24,H=(bars.length+1)*rh+6,x0=lw+4,x1=W-vw;
+  const x=v=>x0+(v-lo)/((hi-lo)||1)*(x1-x0);
+  let s=`<line x1="${x(0)}" x2="${x(0)}" y1="0" y2="${H}" stroke="var(--line)"/>`;
+  const row=(i,l,a,b,c,val,bold)=>{const yy=i*rh+3,xa=Math.min(x(a),x(b)),w=Math.max(Math.abs(x(b)-x(a)),2);
+    return `<text x="0" y="${yy+15}" font-size="11" fill="var(--ink)" ${bold?'font-weight="700"':''}>${esc(l.length>16?l.slice(0,15)+'…':l)}</text><rect x="${xa}" y="${yy+3}" width="${w}" height="${rh-8}" rx="3" fill="${c}"/><text x="${W-2}" y="${yy+15}" text-anchor="end" font-size="11" fill="var(--ink)" ${bold?'font-weight="700"':''}>${kfmt(val)}</text>`};
+  bars.forEach((b,i)=>s+=row(i,b.l,b.a,b.b,b.c,b.v,false));
+  s+=row(bars.length,cur<0?'Faltou':'Sobrou',0,cur,cur<0?'var(--r)':'var(--pos)',cur,true);
+  return svgWrap(W,H,s);
+}
+function perSeg(){return `<div class="seg" style="margin:0 0 12px">${[[6,'6 meses'],[12,'12 meses'],['all','Tudo']].map(([v,l])=>`<button type="button" data-per="${v}" class="${pan.per===v?'on':''}">${l}</button>`).join('')}</div>`}
+function produtoDe(t){const d=t.desc||'';const m=/\|\s*([A-Za-z]+)/.exec(d);if(m&&/^(lca|lci|lcd|cdb|cri|cra|debenture)/i.test(m[1]))return m[1].toUpperCase();if(/fund|fic|fif|fi |trend|ted aplica/i.test(d))return 'Fundos';return 'Outros'}
+function vPainel(){
+  let h=`<div class="seg" style="margin:6px 0 14px"><button type="button" data-tab="fluxo" class="${pan.tab==='fluxo'?'on':''}">Receitas e despesas</button><button type="button" data-tab="inv" class="${pan.tab==='inv'?'on':''}">Investimentos</button></div>`+perSeg();
+  if(pan.tab==='fluxo'){
+    const F=fluxoSeries(),vis=F.vis.map(m=>F.rows.find(r=>r.m===m));
+    if(!pan.sel||!vis.some(r=>r.m===pan.sel))pan.sel=vis.length?vis[vis.length-1].m:ym(today());
+    const T=totaisMes(resumoModo,pan.sel),R=vis.find(r=>r.m===pan.sel);
+    h+=`<div class="seg" style="margin-bottom:12px"><button type="button" data-m="gastos" class="${resumoModo==='gastos'?'on':''}">Gastos</button><button type="button" data-m="caixa" class="${resumoModo==='caixa'?'on':''}">Caixa</button></div>`;
+    h+=`<div class="card"><h2>Receitas x despesas por mês</h2>${barsChart(vis,[{stack:r=>[{v:r.rec,c:'var(--g)'},{v:r.ress,c:'var(--c5)'}]},{stack:r=>[{v:r.desp,c:'var(--r)'}]}],pan.sel)}${legend([['var(--g)','Receita'],['var(--c5)','Ressarcimento'],['var(--r)','Despesas']])}<div class="mut" style="margin-top:6px">Toque num mês para ver o detalhe.</div></div>`;
+    h+=`<div class="card"><h2>Sobra do mês e acumulada</h2>${linesChart(vis,[{k:'saldo',c:'var(--c2)',w:1.5,dots:true,dash:true},{k:'acum',c:'var(--ink)',w:2.2}],pan.sel)}${legend([['var(--c2)','Sobra do mês'],['var(--ink)','Sobra acumulada']])}
+      <div class="mut" style="margin-top:6px">Acumulada = soma de receita + ressarcimento − despesas desde o primeiro mês com dados. Não é o saldo do banco.</div></div>`;
+    h+=`<div class="card"><h2>De onde veio e para onde foi · ${mLabel(pan.sel)}</h2>${R&&(T.receita||T.ress||T.brutas)?waterfall(T):'<div class="mut">Sem lançamentos neste mês.</div>'}
+      <div class="mut" style="margin-top:8px">${resumoModo==='gastos'?'Gastos: compra no cartão conta inteira no dia da compra.':'Caixa: compra no cartão conta parcela a parcela, na fatura.'}</div></div>`;
+  }else{
+    const I=invSeries(),vis=I.vis.map(m=>I.rows.find(r=>r.m===m));
+    const tot=vis.reduce((a,r)=>({ap:a.ap+r.ap,bx:a.bx+r.bx}),{ap:0,bx:0});
+    h+=`<div class="tri" style="margin:0 0 14px"><div><span>Aplicado</span><b style="color:var(--c1)">${brl(tot.ap)}</b></div><div><span>Baixado</span><b class="pos">${brl(tot.bx)}</b></div><div><span>Aplicado − baixado</span><b>${brl(tot.ap-tot.bx)}</b></div></div>`;
+    h+=`<div class="card"><h2>Aplicação x baixa por mês</h2>${barsChart(vis,[{stack:r=>[{v:r.ap,c:'var(--c1)'}]},{stack:r=>[{v:r.bx,c:'var(--g)'}]}],pan.sel)}${legend([['var(--c1)','Aplicação'],['var(--g)','Baixa']])}<div class="mut" style="margin-top:6px">Toque num mês para filtrar a lista abaixo.</div></div>`;
+    h+=`<div class="card"><h2>Aplicado líquido acumulado</h2>${linesChart(vis,[{k:'acum',c:'var(--c1)',w:2.2}],pan.sel)}<div class="mut" style="margin-top:6px">Aplicações menos baixas, somadas desde o início. A baixa inclui o rendimento, então um valor negativo pode significar lucro realizado.</div></div>`;
+    const set=new Set(vis.map(r=>r.m));const evs=txs().filter(t=>(t.kind==='aplic'||t.kind==='baixa')&&set.has(ym(t.data))).sort((a,b)=>b.data.localeCompare(a.data)||b.u-a.u);
+    const lista=pan.selOn&&pan.sel?evs.filter(t=>ym(t.data)===pan.sel):evs;
+    const prod={};evs.forEach(t=>{const k=produtoDe(t);const o=prod[k]=prod[k]||{ap:0,bx:0};if(t.kind==='aplic')o.ap-=t.valor;else o.bx+=t.valor});
+    h+=`<div class="card"><h2>Por produto (período)</h2>${Object.keys(prod).length?`<div class="row mut" style="font-weight:600"><div class="sp" style="white-space:nowrap">Produto</div><div style="width:108px;text-align:right;white-space:nowrap;font-size:13px">Aplicado</div><div style="width:108px;text-align:right;white-space:nowrap;font-size:13px">Baixado</div></div>`+Object.entries(prod).sort((a,b)=>b[1].ap-a[1].ap).map(([k,o])=>`<div class="row" style="padding:6px 0"><div class="sp" style="font-weight:600">${esc(k)}</div><div style="width:108px;text-align:right;white-space:nowrap;font-size:13px">${brl(o.ap)}</div><div class="pos" style="width:108px;text-align:right;white-space:nowrap;font-size:13px">${brl(o.bx)}</div></div>`).join(''):'<div class="mut">Sem aplicações nem baixas no período.</div>'}</div>`;
+    h+=`<div class="card"><div class="row"><h2 class="sp" style="margin:0">${pan.selOn&&pan.sel?'Movimentos de '+mLabel(pan.sel):'Movimentos do período'}</h2>${pan.selOn?'<button type="button" class="b s sm" id="p-all">Ver todos</button>':''}</div>`+
+      (lista.length?lista.slice(0,60).map(t=>`<div class="item" style="padding:8px 0"><span class="dot" style="background:${t.kind==='aplic'?'var(--c1)':'var(--g)'};margin-top:2px"></span><div class="sp"><div style="font-weight:600;overflow-wrap:anywhere">${esc(t.desc||'(sem descrição)')}</div><div class="mut">${fDate(t.data)}/${t.data.slice(2,4)} · ${t.kind==='aplic'?'aplicação':'baixa'} · ${esc((accOf(t.conta)||{}).nome||'?')}</div></div><div class="${t.valor<0?'neg':'pos'}" style="white-space:nowrap;font-weight:700">${t.valor>0?'+':''}${brl(t.valor)}</div></div>`).join(''):'<div class="mut" style="margin-top:8px">Nada neste período.</div>')+`</div>`;
+  }
+  $('#app').innerHTML=h;
+  const A=$('#app');
+  A.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{pan.tab=b.dataset.tab;pan.sel=null;pan.selOn=false;render()});
+  A.querySelectorAll('[data-per]').forEach(b=>b.onclick=()=>{pan.per=b.dataset.per==='all'?'all':+b.dataset.per;pan.sel=null;pan.selOn=false;render()});
+  A.querySelectorAll('[data-m]').forEach(b=>{if(b.tagName==='BUTTON')b.onclick=()=>{resumoModo=b.dataset.m;render()};else b.onclick=()=>{pan.sel=b.dataset.m;pan.selOn=true;render()}});
+  const pa=$('#p-all');if(pa)pa.onclick=()=>{pan.selOn=false;render()};
 }
 
 /* ---- formulário de lançamento ---- */
