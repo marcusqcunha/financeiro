@@ -42,7 +42,7 @@ button.b.sm{padding:8px 14px;font-size:13px;min-height:40px}
 .tag.w{background:#FFF1D6;color:#7A4E00}
 @media (prefers-color-scheme:dark){.tag.w{background:#3A2E12;color:#F0C467}}
 .seg{display:flex;border:1px solid var(--line);border-radius:999px;padding:3px;background:var(--card)}
-.seg button{flex:1;border:0;background:none;padding:9px;font:600 13px inherit;font-family:inherit;color:var(--mut);border-radius:999px;min-height:40px}
+.seg button{flex:1;border:0;background:none;padding:9px 4px;font:600 12.5px inherit;font-family:inherit;color:var(--mut);border-radius:999px;min-height:40px}
 .seg button.on{background:var(--ink);color:var(--bg)}
 .big{font-size:22px;font-weight:800;letter-spacing:-.02em}
 .hero{margin:6px 0 18px}
@@ -116,14 +116,17 @@ const cats=nat=>{const l=all('cat').filter(c=>c.ativa!==false&&(!nat||c.nat===na
 /* ====== regras de negócio ====== */
 // Lançamento: kind 'normal' (valor com sinal, data = dia) | 'credito' (compra no cartão, valor = total negativo, n parcelas) | 'transf'
 // Parcela: t='par', compra, n, valor (centavos, negativo), fatura 'AAAA-MM', prevista
+// Tipos fora de Receita/Despesas: 'transf' (entre contas suas), 'aplic' (aplicação em investimento, saída) e 'baixa' (baixa de investimento: resgate/vencimento, entrada). Movem o caixa da conta, mas não são receita nem despesa.
+const fora=t=>t.kind==='transf'||t.kind==='aplic'||t.kind==='baixa';
+const TIPO_NOME={transf:'Transferência',aplic:'Aplicação em investimento',baixa:'Baixa de investimento'};
 function splitsOf(tx){return tx.div&&tx.div.length?tx.div:[]}
 function parcelasDe(id){return all('par').filter(p=>p.compra===id).sort((a,b)=>a.n-b.n)}
 function faturaInicial(conta,data){const a=accOf(conta);const fech=Number(a&&a.fechamento)||31;const d=Number(data.slice(8));return d>fech?addMonth(ym(data),1):ym(data)}
 function defaultParcelas(total,n){const base=Math.trunc(total/n);const out=Array(n).fill(base);out[0]+=total-base*n;return out} // sobra de centavos na 1ª parcela
 function txs(){return all('tx')}
 // Visão Gastos (competência): compras no dia da compra, valor total
-function gastosDoMes(m){const out={};txs().filter(t=>ym(t.data)===m&&t.kind!=='transf'&&t.valor<0).forEach(t=>{const ds=splitsOf(t);(ds.length?ds:[{cat:'',valor:t.valor}]).forEach(d=>{out[d.cat]=(out[d.cat]||0)+d.valor})});return out}
-function receitasDoMes(m){return txs().filter(t=>ym(t.data)===m&&t.kind!=='transf'&&t.valor>0).reduce((s,t)=>s+t.valor,0)}
+function gastosDoMes(m){const out={};txs().filter(t=>ym(t.data)===m&&!fora(t)&&t.valor<0).forEach(t=>{const ds=splitsOf(t);(ds.length?ds:[{cat:'',valor:t.valor}]).forEach(d=>{out[d.cat]=(out[d.cat]||0)+d.valor})});return out}
+function receitasDoMes(m){return txs().filter(t=>ym(t.data)===m&&!fora(t)&&t.valor>0).reduce((s,t)=>s+t.valor,0)}
 
 // Ressarcimento: categoria de ENTRADA mostrada à parte (não entra em Receita e não reduz Despesas).
 const ressCat=()=>all('cat').find(c=>c.ress)||all('cat').find(c=>c.nat==='receita'&&!c.pai&&norm(c.nome)==='ressarcimento')||null;
@@ -138,12 +141,13 @@ function totaisMes(modo,m){
   const pos=d=>{if(isRess(d.cat))ress+=d.valor;else receita+=d.valor};
   const neg=(cat,v)=>{brutas+=v;por[cat]=(por[cat]||0)+v};
   if(modo==='gastos'){
-    txs().filter(t=>ym(t.data)===m&&t.kind!=='transf').forEach(t=>{if(t.valor>0)divisoes(t).forEach(pos);else divisoes(t).forEach(d=>neg(d.cat,d.valor))});
+    txs().filter(t=>ym(t.data)===m&&!fora(t)).forEach(t=>{if(t.valor>0)divisoes(t).forEach(pos);else divisoes(t).forEach(d=>neg(d.cat,d.valor))});
   }else{
     txs().filter(t=>t.kind==='normal'&&ym(t.data)===m).forEach(t=>{if(t.valor>0)divisoes(t).forEach(pos);else divisoes(t).forEach(d=>neg(d.cat,d.valor))});
     all('par').filter(p=>p.fatura===m).forEach(p=>{const c=S.recs[p.compra];if(!c||c.x)return;const ds=divisoes(c);const tot=c.valor||1;let acc=0;ds.forEach((d,i)=>{const v=i===ds.length-1?p.valor-acc:Math.round(p.valor*d.valor/tot);acc+=v;neg(d.cat,v)})});
   }
-  return{receita,ress,brutas,saldo:receita+ress+brutas,por};
+  const inv=txs().filter(t=>ym(t.data)===m);
+  return{receita,ress,brutas,saldo:receita+ress+brutas,por,aplic:inv.filter(t=>t.kind==='aplic').reduce((a,t)=>a+t.valor,0),baixa:inv.filter(t=>t.kind==='baixa').reduce((a,t)=>a+t.valor,0)};
 }
 // Visão Caixa: lançamentos não-cartão no dia + parcelas na fatura
 function caixaDoMes(m){let ent=0,sai=0;const porCat={};
@@ -167,7 +171,8 @@ const heroHtml=M=>{const sd=M.saldo;const a=Math.abs(sd);const r=String(Math.flo
   const desp=brl(-M.brutas);
   return `<div class="hero"><div class="mut" style="font-weight:600">${sd<0?'Faltou':'Sobrou'} este mês</div><div class="v ${sd<0?'neg':''}">${sd<0?'-':''}R$ ${r}<small>,${cs}</small></div>
   <div class="tri"><div><span>Receita</span><b class="pos">${brl(M.receita)}</b></div><div><span>Ressarcimento</span><b style="color:var(--c5)">${brl(M.ress)}</b></div><div><span>Despesas</span><b class="neg">${desp}</b></div></div>
-  <div class="mut" style="margin-top:8px">Saldo = receita + ressarcimento − despesas</div></div>`};
+  <div class="mut" style="margin-top:8px">Saldo = receita + ressarcimento − despesas</div>
+  ${M.aplic||M.baixa?`<div class="mut" style="margin-top:4px">Investimentos (fora de receita e despesas): aplicado ${brl(-M.aplic)} · baixado ${brl(M.baixa)}</div>`:''}</div>`};
 function bindMonth(){const a=$('#app');a.querySelector('[data-a=prev]').onclick=()=>{month=addMonth(month,-1);render()};a.querySelector('[data-a=next]').onclick=()=>{month=addMonth(month,1);render()}}
 
 function vLanc(){
@@ -179,9 +184,9 @@ function vLanc(){
   h+=`<div class="row"><h2 class="sp" style="margin:0">Lançamentos</h2><button type="button" class="b s sm" id="go-imp">Importar extrato</button></div>`;
   if(!list.length)h+=`<div class="card mut" style="margin-top:10px">Nenhum lançamento em ${mLabel(month)}. Toque em + para adicionar.</div>`;
   let lastDay='';
-  list.forEach(t=>{const a=accOf(t.conta);const ds=splitsOf(t);const cn=t.kind==='transf'?'Transferência':ds.length>1?ds.length+' categorias':ds.length?catName(ds[0].cat):'Sem categoria';
+  list.forEach(t=>{const a=accOf(t.conta);const ds=splitsOf(t);const cn=fora(t)?TIPO_NOME[t.kind]:ds.length>1?ds.length+' categorias':ds.length?catName(ds[0].cat):'Sem categoria';
     if(t.data!==lastDay){h+=`<div class="day">${dayLabel(t.data)}</div>`;lastDay=t.data}
-    const col=t.kind==='transf'?'var(--c4)':ds.length?catColor(ds[0].cat):'var(--c4)';
+    const col=fora(t)?'var(--c4)':ds.length?catColor(ds[0].cat):'var(--c4)';
     h+=`<div class="item" data-id="${t.id}" style="cursor:pointer"><div class="tile" style="background:color-mix(in srgb,${col} 18%,transparent);color:${col}">${esc((t.desc||'?').trim().charAt(0).toUpperCase()||'?')}</div><div class="sp"><div style="font-weight:600">${esc(t.desc||'(sem descrição)')}${t.kind==='credito'?`<span class="tag">crédito ${t.n}x</span>`:''}${t.status==='revisar'?'<span class="tag w">revisar</span>':''}${t.k&&t.data>today()?'<span class="tag w">agendado</span>':''}</div><div class="mut">${esc(a?a.nome:'?')} · ${esc(cn)}</div></div><div class="${t.valor<0?'neg':'pos'}" style="white-space:nowrap;font-weight:700">${t.valor>0?'+':''}${brl(t.valor)}</div></div>`});
   if(pars.length){h+=`<div class="day">Parcelas na fatura de ${mLabel(month)}</div>`;
     pars.forEach(p=>{const c=S.recs[p.compra];h+=`<div class="item" data-id="${c.id}" style="cursor:pointer"><div class="tile" style="background:var(--chip);color:var(--mut)">${p.n}/${c.n}</div><div class="sp"><div style="font-weight:600">${esc(c.desc||'(sem descrição)')}${p.prevista?'<span class="tag w">prevista</span>':''}</div><div class="mut">${esc((accOf(c.conta)||{}).nome||'?')} · compra em ${c.data.split('-').reverse().join('/')}</div></div><div class="neg" style="font-weight:700;white-space:nowrap">${brl(p.valor)}</div></div>`});
@@ -210,13 +215,14 @@ function vResumo(){
 /* ---- formulário de lançamento ---- */
 function newForm(){const last=S.lastConta&&accOf(S.lastConta)?S.lastConta:(accs()[0]||{}).id;return{id:null,tipo:'despesa',data:today(),valor:'',desc:'',conta:last,n:1,parc:null,parcManual:false,div:[{cat:'',valor:''}],dividir:false,obs:''}}
 function editForm(id){const t=S.recs[id];const ps=parcelasDe(id);const ds=splitsOf(t).map(d=>({cat:d.cat,valor:fmtIn(d.valor),nota:d.nota||''}));
-  return{id,tipo:t.kind==='transf'?'transf':t.valor>0?'receita':'despesa',data:t.data,valor:fmtIn(t.valor),desc:t.desc||'',conta:t.conta,n:t.n||1,parc:ps.map(p=>fmtIn(p.valor)),parcFat:ps.map(p=>p.fatura),parcManual:ps.length>0&&ps.some(p=>!p.prevista),div:ds.length?ds:[{cat:'',valor:''}],dividir:ds.length>1,obs:t.obs||'',status:t.status}}
+  return{id,tipo:fora(t)?t.kind:t.valor>0?'receita':'despesa',data:t.data,valor:fmtIn(t.valor),desc:t.desc||'',conta:t.conta,n:t.n||1,parc:ps.map(p=>fmtIn(p.valor)),parcFat:ps.map(p=>p.fatura),parcManual:ps.length>0&&ps.some(p=>!p.prevista),div:ds.length?ds:[{cat:'',valor:''}],dividir:ds.length>1,obs:t.obs||'',status:t.status}}
 function isCard(conta){const a=accOf(conta);return a&&a.tipo==='cartao'}
 function vNovo(){
   if(!form)form=newForm();
   const f=form;const card=isCard(f.conta)&&f.tipo==='despesa';const nat=f.tipo==='receita'?'receita':'despesa';
   const catOpts=sel=>`<option value="">— categoria —</option>`+cats(nat).map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(c.pai?'   '+c.nome:c.nome)}</option>`).join('');
-  let h=`<div class="card"><div class="seg"><button type="button" data-tipo="despesa" class="${f.tipo==='despesa'?'on':''}">Despesa</button><button type="button" data-tipo="receita" class="${f.tipo==='receita'?'on':''}">Receita</button><button type="button" data-tipo="transf" class="${f.tipo==='transf'?'on':''}">Transferência</button></div>
+  let h=`<div class="card"><div class="seg"><button type="button" data-tipo="despesa" class="${f.tipo==='despesa'?'on':''}">Despesa</button><button type="button" data-tipo="receita" class="${f.tipo==='receita'?'on':''}">Receita</button><button type="button" data-tipo="transf" class="${f.tipo==='transf'?'on':''}">Transf.</button><button type="button" data-tipo="aplic" class="${f.tipo==='aplic'?'on':''}">Aplicação</button><button type="button" data-tipo="baixa" class="${f.tipo==='baixa'?'on':''}">Baixa</button></div>
+  ${f.tipo==='aplic'?'<div class="mut" style="margin-top:8px">Aplicação em investimento: dinheiro que sai da conta para LCA, LCD, fundo etc. Não é despesa.</div>':f.tipo==='baixa'?'<div class="mut" style="margin-top:8px">Baixa de investimento: resgate ou vencimento que volta para a conta. Não é receita.</div>':''}
   <label>Valor total (R$)</label><input id="f-valor" inputmode="decimal" placeholder="0,00" value="${esc(f.valor)}" autofocus>
   <label>Descrição</label><input id="f-desc" value="${esc(f.desc)}" placeholder="Ex.: Supermercado">
   <div class="row"><div class="sp"><label>Data</label><input id="f-data" type="date" value="${f.data}"></div><div class="sp"><label>Conta / cartão</label><select id="f-conta">${accs().map(a=>`<option value="${a.id}" ${a.id===f.conta?'selected':''}>${esc(a.nome)}${a.tipo==='cartao'?' (cartão)':''}</option>`).join('')}</select></div></div>`;
@@ -228,7 +234,7 @@ function vNovo(){
     h+=f.parc.map((v,i)=>`<div class="row" style="margin-top:6px"><div style="width:112px;flex:none" class="mut">${i+1}/${n} · ${mLabel(addMonth(f.parcFat&&f.parcFat[i]?f.parcFat[i]:fat0,f.parcFat&&f.parcFat[i]?0:i))}</div><input class="f-par" data-i="${i}" inputmode="decimal" value="${esc(v)}"></div>`).join('');
     const soma=f.parc.reduce((s,v)=>s+(parseMoney(v)||0),0);const ok=!isNaN(total)&&soma===Math.abs(total);
     h+=`<div class="mut" id="parsum" style="margin-top:6px">Soma das parcelas: <b class="${ok?'pos':'neg'}">${brl(soma)}</b>${ok?'':' (diferente do total)'}</div>`}
-  if(f.tipo!=='transf'){h+=`<label style="margin-top:14px"><input type="checkbox" id="f-dividir" ${f.dividir?'checked':''} style="width:auto"> Dividir entre categorias</label>`;
+  if(!fora({kind:f.tipo})){h+=`<label style="margin-top:14px"><input type="checkbox" id="f-dividir" ${f.dividir?'checked':''} style="width:auto"> Dividir entre categorias</label>`;
     if(!f.dividir){h+=`<select id="f-cat0">${catOpts(f.div[0]&&f.div[0].cat)}</select>`}
     else{const total=Math.abs(parseMoney(f.valor)||0);const soma=f.div.reduce((s,d)=>s+(parseMoney(d.valor)||0),0);
       f.div.forEach((d,i)=>{h+=`<div class="row" style="margin-top:6px"><select class="f-dc" data-i="${i}" style="flex:2">${catOpts(d.cat)}</select><input class="f-dv" data-i="${i}" inputmode="decimal" placeholder="0,00" value="${esc(d.valor)}" style="flex:1"><button type="button" class="b d sm" data-del="${i}">×</button></div>`});
@@ -266,9 +272,9 @@ function saveForm(){
   if(!f.data)return 'Informe a data.';
   if(!f.conta)return 'Crie uma conta antes.';
   total=Math.abs(total);const card=isCard(f.conta)&&f.tipo==='despesa';
-  const sinal=f.tipo==='receita'?1:-1;const valor=f.tipo==='transf'?-total:sinal*total;
+  const sinal=(f.tipo==='receita'||f.tipo==='baixa')?1:-1;const valor=sinal*total;
   let div=[];
-  if(f.tipo!=='transf'){
+  if(!fora({kind:f.tipo})){
     if(f.dividir){div=f.div.map(d=>({cat:d.cat,valor:sinal*(parseMoney(d.valor)||0),nota:d.nota||''})).filter(d=>d.valor!==0);
       if(div.some(d=>!d.cat))return 'Escolha a categoria de cada divisão.';
       if(div.reduce((s,d)=>s+d.valor,0)!==valor)return 'A soma das divisões precisa ser igual ao valor total.'}
@@ -277,7 +283,7 @@ function saveForm(){
   if(card){const n=f.n;parc=f.parc.map(v=>-(parseMoney(v)||0));if(parc.length!==n)return 'Confira as parcelas.';
     if(parc.reduce((s,v)=>s+v,0)!==valor)return 'A soma das parcelas precisa ser igual ao valor total.'}
   const old=f.id?S.recs[f.id]:null;
-  const tx={id:f.id||uid(),t:'tx',kind:f.tipo==='transf'?'transf':card?'credito':'normal',data:f.data,valor,desc:f.desc.trim(),conta:f.conta,div,obs:f.obs,status:'ok',n:card?f.n:1,orig:old?old.orig:undefined,imp:old?old.imp:undefined};
+  const tx={id:f.id||uid(),t:'tx',kind:fora({kind:f.tipo})?f.tipo:card?'credito':'normal',data:f.data,valor,desc:f.desc.trim(),conta:f.conta,div,obs:f.obs,status:'ok',n:card?f.n:1,orig:old?old.orig:undefined,imp:old?old.imp:undefined};
   put(tx);S.lastConta=f.conta;save();
   const antigas=f.id?parcelasDe(f.id):[];
   if(card){const fat0=faturaInicial(f.conta,f.data);
@@ -450,7 +456,7 @@ const BUILTIN=[ // texto do extrato (já normalizado) → ação. Só padrões d
   {pat:'gasto c credito',acao:'transf',nota:'pagamento de fatura de cartão'},
   {pat:'fatura xp',acao:'transf',nota:'pagamento da fatura XP'},
   {pat:'cartao xp',acao:'transf',nota:'pagamento da fatura XP'},
-  {pat:'resg/vencto cdb',acao:'transf',nota:'resgate de investimento'},
+  {pat:'resg/vencto cdb',acao:'baixa',nota:'resgate de investimento'},
   {pat:'rent.inv.facil',acao:'cat',cat:'cat-rendimentos',nome:'Rendimentos',nat:'receita',nota:'rendimento'}
 ];
 const getTitular=()=>{const r=S.recs['cfg-titular'];return r&&!r.x?norm(r.nome):''};
@@ -459,21 +465,22 @@ function ensureCat(id,nome,nat){id=resolveCat(id);if(!S.recs[id]||S.recs[id].x)p
 // Extrato XP (XLSX): regras prontas. Texto já normalizado (sem acento, minúsculo). Nada pessoal aqui.
 function catByName(nome,nat){const n=norm(nome);const c=all('cat').find(c=>!c.pai&&c.nat===nat&&norm(c.nome)===n);return c?c.id:'cat-'+n.replace(/\W+/g,'-')}
 function classifyXp(m){
-  const interno=nota=>({tipo:'transf',nota});
+  const aplic=nota=>({tipo:'aplic',nota}),baixa=nota=>({tipo:'baixa',nota});
   const desp=(nome,nota,alt)=>{const id=alt&&S.recs[alt]&&!S.recs[alt].x?alt:catByName(nome,'despesa');return{tipo:'normal',cat:resolveCat(id),catNome:(S.recs[id]&&!S.recs[id].x?S.recs[id].nome:nome),nat:'despesa',nota}};
-  if(m.includes('ted aplicacao fundos'))return interno('TED para conta própria de fundos (interno; mude em Regras suas)');
+  if(m.includes('ted aplicacao fundos'))return aplic('TED para fundos (aplicação; mude em Regras suas)');
   if(m.includes('irrf s/resgate'))return desp('Impostos e taxas','IRRF sobre resgate','cat-impostos-e-taxas');
   if(m.includes('multa s/ saldo devedor')||m.includes('pis e cofins s/ multa'))return desp('Encargos','encargo sobre saldo devedor');
   if(m.startsWith('fee fixo'))return desp('Taxa de assessoria','taxa de assessoria');
   if(m.startsWith('devolucao tx de distr')){ensureRess();const r=ressCat();return{tipo:'normal',cat:r.id,catNome:r.nome,nat:'receita',nota:'devolução de taxa (ressarcimento)'}}
-  if(/^(compra|resgate|vencimento)\b/.test(m))return interno('aplicação/resgate (interno, só caixa da conta)');
+  if(/^compra\b/.test(m))return aplic('aplicação em investimento');
+  if(/^(resgate|vencimento)\b/.test(m))return baixa('baixa de investimento');
   return null;
 }
 function classify(it){
   const m=norm(it.memo),mc=cleanPat(it.memo);
-  for(const r of userRules()){if(r.pat&&(m.includes(r.pat)||mc.includes(r.pat))){return r.acao==='transf'?{tipo:'transf',nota:'regra sua'}:r.acao==='terceiro'?{tipo:'normal',cat:resolveCat('cat-receitas-de-terceiros'),catNome:'Receitas de terceiros',nat:'receita',nota:'terceiros (regra sua)'}:{tipo:'normal',cat:resolveCat(r.cat),nota:'regra sua'}}}
+  for(const r of userRules()){if(r.pat&&(m.includes(r.pat)||mc.includes(r.pat))){return r.acao==='transf'||r.acao==='aplic'||r.acao==='baixa'?{tipo:r.acao,nota:'regra sua'}:r.acao==='terceiro'?{tipo:'normal',cat:resolveCat('cat-receitas-de-terceiros'),catNome:'Receitas de terceiros',nat:'receita',nota:'terceiros (regra sua)'}:{tipo:'normal',cat:resolveCat(r.cat),nota:'regra sua'}}}
   if(it.src==='xp'){const x=classifyXp(m);if(x)return x}
-  else for(const r of BUILTIN){if(m.includes(r.pat)){return r.acao==='transf'?{tipo:'transf',nota:r.nota}:{tipo:'normal',cat:resolveCat(r.cat),catNome:r.nome,nat:r.nat,nota:r.nota}}}
+  else for(const r of BUILTIN){if(m.includes(r.pat)){return r.acao==='transf'||r.acao==='baixa'||r.acao==='aplic'?{tipo:r.acao,nota:r.nota}:{tipo:'normal',cat:resolveCat(r.cat),catNome:r.nome,nat:r.nat,nota:r.nota}}}
   const t=getTitular(),nm=nameOf(it.memo);
   if(t&&nm.length>=12&&t.startsWith(nm))return{tipo:'transf',nota:'Pix entre contas suas'};
   return{tipo:'normal',cat:'',nota:''};
@@ -592,7 +599,7 @@ async function loadOfx(file,buf){
 function analyseImp(){
   const hoje=today();
   const exist={};txs().filter(t=>t.conta===imp.conta&&t.k).forEach(t=>{exist[t.k]=(exist[t.k]||0)+1});
-  const manuais=txs().filter(t=>t.conta===imp.conta&&!t.k&&t.kind!=='transf');
+  const manuais=txs().filter(t=>t.conta===imp.conta&&!t.k&&!fora(t));
   const seen={};
   imp.items.forEach(it=>{
     seen[it.k]=(seen[it.k]||0)+1;
@@ -600,7 +607,7 @@ function analyseImp(){
     it.agendado=it.data>hoje;
     it.parecido=null;
     if(!it.dup){const dt=Date.parse(it.data+'T12:00:00Z');it.parecido=manuais.find(t=>t.valor===it.valor&&Math.abs(Date.parse(t.data+'T12:00:00Z')-dt)<=3*864e5&&!imp.items.some(o=>o!==it&&o.junta===t.id))||null}
-    if(it.tipo===undefined){const c=classify(it);it.tipo=c.tipo;it.cat=c.cat||'';it.nota=c.nota;it.catNome=c.catNome;it.catNat=c.nat;it.rec=!!(c.tipo==='transf'||c.cat);it.lembrar=false}
+    if(it.tipo===undefined){const c=classify(it);it.tipo=c.tipo;it.cat=c.cat||'';it.nota=c.nota;it.catNome=c.catNome;it.catNat=c.nat;it.rec=!!(c.tipo!=='normal'||c.cat);it.lembrar=false}
     if(it.parecido&&it.junta===undefined)it.junta=it.parecido.id;
     if(it.incl===undefined)it.incl=!it.dup;
     if(it.dup)it.incl=false;
@@ -609,7 +616,7 @@ function analyseImp(){
 function catOptsFor(valor,sel,nome){let lista=cats(valor>0?'receita':'despesa');const rc=ressCat();if(valor>0&&rc){lista=[rc,...lista.filter(c=>c.id!==rc.id)]}const extra=sel&&nome&&!lista.some(c=>c.id===sel)?`<option value="${sel}" selected>${esc(nome)} (nova)</option>`:'';return `<option value="">— sem categoria (revisar depois) —</option>`+extra+cats(valor>0?'receita':'despesa').map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(c.pai?'   '+c.nome:c.nome)}${valor>0&&ressCat()&&c.id===ressCat().id?' (ressarcimento)':''}</option>`).join('')}
 function xpResumo(){
   const c=imp.conf,its=imp.items,grp={};
-  its.forEach(i=>{const k=i.tipo==='transf'?'Interno (aplicação/resgate)':(i.catNome||(S.recs[i.cat]&&S.recs[i.cat].nome)||'Sem categoria');const g=grp[k]=grp[k]||{n:0,v:0};g.n++;g.v+=i.valor});
+  its.forEach(i=>{const k=i.tipo!=='normal'?TIPO_NOME[i.tipo]:(i.catNome||(S.recs[i.cat]&&S.recs[i.cat].nome)||'Sem categoria');const g=grp[k]=grp[k]||{n:0,v:0};g.n++;g.v+=i.valor});
   const ds=its.map(i=>i.data).sort();
   return `<div class="mut" style="margin:8px 0">Conta XP ${esc(imp.acct||'?')} · ${fDate(ds[0])}/${ds[0].slice(2,4)} a ${fDate(ds[ds.length-1])}/${ds[ds.length-1].slice(2,4)} · data de caixa = liquidação</div>
     <div class="${c.ok?'pos':'neg'}" style="font-weight:600;margin:4px 0">${c.ok?'Conferido: saldos encadeados e saldo final '+brl(c.final):'Atenção: os saldos não fecham. Confira o arquivo antes de gravar.'}</div>
@@ -624,11 +631,11 @@ function vImp(){
       <div class="card"><h2>Reconhecer o que é seu</h2><div class="mut">Seu nome completo como aparece nos Pix. Pix de e para esse nome viram transferência entre contas suas, e não gasto nem receita. O extrato corta o nome, então o app compara o começo.</div>
       <label>Seu nome completo</label><input id="i-tit" value="${esc(tit)}" placeholder="Nome e sobrenomes">
       <div style="margin-top:10px"><button type="button" class="b s sm" id="i-tit-ok">Salvar nome</button></div></div>
-      <div class="card"><h2>Regras suas</h2><div class="mut">Valem em todo extrato e têm prioridade sobre as regras prontas. As prontas cobrem pagamento de fatura, resgate de CDB e rendimento (Bradesco) e, na XP, aplicação/resgate (interno), taxa de assessoria, IRRF, encargos e devolução de taxa. Para mudar uma delas, crie uma regra com o mesmo trecho, por exemplo \"ted aplicacao fundos\".</div>`;
+      <div class="card"><h2>Regras suas</h2><div class="mut">Valem em todo extrato e têm prioridade sobre as regras prontas. As prontas cobrem pagamento de fatura, resgate de CDB (baixa) e rendimento (Bradesco) e, na XP, aplicação e baixa de investimento, taxa de assessoria, IRRF, encargos e devolução de taxa. Para mudar uma delas, crie uma regra com o mesmo trecho, por exemplo \"ted aplicacao fundos\".</div>`;
     const rs=userRules();
     if(!rs.length)h+=`<div class="mut" style="margin-top:8px">Nenhuma regra sua ainda. Elas nascem na revisão (marcando "lembrar") ou aqui embaixo.</div>`;
-    rs.forEach(r=>{h+=`<div class="item"><div class="sp"><div style="font-weight:600">contém "${esc(r.pat)}"</div><div class="mut">${r.acao==='transf'?'transferência':r.acao==='terceiro'?'receita de terceiros (ex.: familiar)':'categoria: '+esc(catName(r.cat))}</div></div><button type="button" class="b d sm" data-delrule="${r.id}">Excluir</button></div>`});
-    h+=`<label>Se a descrição contiver</label><input id="r-pat" placeholder="ex.: parte do nome de quem envia o Pix"><label>Tratar como</label><select id="r-acao"><option value="terceiro">Receita de terceiros (ex.: familiar)</option><option value="transf">Transferência (não é gasto nem receita)</option><option value="cat">Categoria específica (escolha abaixo)</option></select><label>Categoria (só para "Categoria específica")</label><select id="r-cat"><option value="">—</option>${cats().map(c=>`<option value="${c.id}">${esc(c.pai?'   '+c.nome:c.nome)}</option>`).join('')}</select><div style="margin-top:10px"><button type="button" class="b s sm" id="r-add">Adicionar regra</button></div></div>`;
+    rs.forEach(r=>{h+=`<div class="item"><div class="sp"><div style="font-weight:600">contém "${esc(r.pat)}"</div><div class="mut">${r.acao==='transf'?'transferência':r.acao==='aplic'?'aplicação em investimento':r.acao==='baixa'?'baixa de investimento':r.acao==='terceiro'?'receita de terceiros (ex.: familiar)':'categoria: '+esc(catName(r.cat))}</div></div><button type="button" class="b d sm" data-delrule="${r.id}">Excluir</button></div>`});
+    h+=`<label>Se a descrição contiver</label><input id="r-pat" placeholder="ex.: parte do nome de quem envia o Pix"><label>Tratar como</label><select id="r-acao"><option value="terceiro">Receita de terceiros (ex.: familiar)</option><option value="transf">Transferência (não é gasto nem receita)</option><option value="aplic">Aplicação em investimento (saída)</option><option value="baixa">Baixa de investimento (resgate, entrada)</option><option value="cat">Categoria específica (escolha abaixo)</option></select><label>Categoria (só para "Categoria específica")</label><select id="r-cat"><option value="">—</option>${cats().map(c=>`<option value="${c.id}">${esc(c.pai?'   '+c.nome:c.nome)}</option>`).join('')}</select><div style="margin-top:10px"><button type="button" class="b s sm" id="r-add">Adicionar regra</button></div></div>`;
     A.innerHTML=h;
     $('#i-file').onchange=e=>{const f=e.target.files[0];if(f)loadFile(f)};
     $('#i-tit-ok').onclick=()=>{put({id:'cfg-titular',t:'cfg',nome:$('#i-tit').value.trim()});alert('Nome salvo.')};
@@ -644,11 +651,11 @@ function vImp(){
     const col=it.valor<0?'neg':'pos';
     let h=`<div class="card" style="padding:12px;margin-bottom:10px;${it.dup?'opacity:.7':''}"><div class="row"><input type="checkbox" data-i="${idx}" data-f="incl" ${it.incl?'checked':''} ${it.dup?'disabled':''} style="width:22px;height:22px;flex:none" aria-label="Incluir"><div class="sp"><div style="font-weight:600;overflow-wrap:anywhere">${esc(it.memo||'(sem descrição)')}</div><div class="mut">${fDate(it.data)}/${it.data.slice(2,4)}${it.mov&&it.mov!==it.data?' · mov. '+fDate(it.mov):''}${it.nota?' · '+esc(it.nota):''}${it.agendado?'<span class="tag w">agendado</span>':''}${it.dup?'<span class="tag">já importado</span>':''}</div></div><div class="${col}" style="font-weight:700;white-space:nowrap">${it.valor>0?'+':''}${brl(it.valor)}</div></div>`;
     if(!it.dup){
-      h+=`<div class="row" style="margin-top:8px"><select data-i="${idx}" data-f="tipo" style="flex:1"><option value="normal" ${it.tipo==='normal'?'selected':''}>${it.valor>0?'Receita':'Gasto'}</option><option value="transf" ${it.tipo==='transf'?'selected':''}>Transferência</option></select>`;
+      h+=`<div class="row" style="margin-top:8px"><select data-i="${idx}" data-f="tipo" style="flex:1"><option value="normal" ${it.tipo==='normal'?'selected':''}>${it.valor>0?'Receita':'Gasto'}</option><option value="transf" ${it.tipo==='transf'?'selected':''}>Transferência</option><option value="${it.valor>0?'baixa':'aplic'}" ${it.tipo==='baixa'||it.tipo==='aplic'?'selected':''}>${it.valor>0?'Baixa de investimento':'Aplicação em investimento'}</option></select>`;
       if(it.tipo==='normal')h+=`<select data-i="${idx}" data-f="cat" style="flex:2">${catOptsFor(it.valor,it.cat,it.catNome)}</select>`;
       h+=`</div>`;
       if(it.parecido)h+=`<label style="margin-top:8px"><input type="checkbox" data-i="${idx}" data-f="juntar" ${it.junta?'checked':''} style="width:auto"> Juntar com "${esc(it.parecido.desc||'sem descrição')}" (${fDate(it.parecido.data)}) que você digitou</label>`;
-      if(!it.rec&&(it.tipo==='transf'||it.cat))h+=`<label style="margin-top:8px"><input type="checkbox" data-i="${idx}" data-f="lembrar" ${it.lembrar?'checked':''} style="width:auto"> Lembrar para próximos extratos</label>`;
+      if(!it.rec&&(it.tipo!=='normal'||it.cat))h+=`<label style="margin-top:8px"><input type="checkbox" data-i="${idx}" data-f="lembrar" ${it.lembrar?'checked':''} style="width:auto"> Lembrar para próximos extratos</label>`;
     }
     return h+`</div>`};
   const sec=(titulo,lista,aberto)=>lista.length?`<h2 style="margin-top:18px">${titulo} (${lista.length})</h2>`+lista.map(i=>row(i,imp.items.indexOf(i))).join(''):'';
@@ -665,7 +672,7 @@ function vImp(){
   $('#i-conta').onchange=e=>{imp.conta=e.target.value;imp.items.forEach(i=>{delete i.incl;delete i.junta});analyseImp();render()};
   const dd=$('#i-dups');if(dd)dd.ontoggle=()=>{imp.aberto=dd.open};
   A.querySelectorAll('[data-f]').forEach(el=>el.onchange=()=>{const it=imp.items[+el.dataset.i],f=el.dataset.f;
-    if(f==='incl')it.incl=el.checked;else if(f==='tipo'){it.tipo=el.value;it.rec=false;if(it.tipo==='transf')it.cat=''}else if(f==='cat'){it.cat=el.value;it.rec=false}
+    if(f==='incl')it.incl=el.checked;else if(f==='tipo'){it.tipo=el.value;it.rec=false;if(it.tipo!=='normal')it.cat=''}else if(f==='cat'){it.cat=el.value;it.rec=false}
     else if(f==='juntar')it.junta=el.checked?it.parecido.id:'';else if(f==='lembrar')it.lembrar=el.checked;
     render()});
   $('#i-ok').onclick=confirmImp;
@@ -679,11 +686,11 @@ function confirmImp(){
     let cat=it.tipo==='normal'?it.cat:'';
     if(it.tipo==='normal'&&!cat&&it.catNome)cat=ensureCat(it.cat||'cat-receitas-de-terceiros',it.catNome,it.catNat||'receita');
     if(it.tipo==='normal'&&cat&&(!S.recs[cat]||S.recs[cat].x))cat=ensureCat(cat,it.catNome||'Outros',it.catNat||'despesa');
-    const status=it.tipo==='transf'?(it.data>hoje?'agendado':'ok'):!cat?'revisar':it.data>hoje?'agendado':'ok';
-    const base={t:'tx',kind:it.tipo==='transf'?'transf':'normal',data:it.data,valor:it.valor,desc:it.memo,conta:imp.conta,div:cat?[{cat,valor:it.valor}]:[],status,n:1,k:it.k,orig:it.memo,imp:impId,fitid:it.fitid,...(xp?{mov:it.mov,saldo:it.saldo,...(it.tipo==='transf'?{interno:'aplicacao'}:{})}:{})};
+    const status=it.tipo!=='normal'?(it.data>hoje?'agendado':'ok'):!cat?'revisar':it.data>hoje?'agendado':'ok';
+    const base={t:'tx',kind:it.tipo,data:it.data,valor:it.valor,desc:it.memo,conta:imp.conta,div:cat?[{cat,valor:it.valor}]:[],status,n:1,k:it.k,orig:it.memo,imp:impId,fitid:it.fitid,...(xp?{mov:it.mov,saldo:it.saldo}:{})};
     if(it.junta&&S.recs[it.junta]){const old=S.recs[it.junta];put({...old,data:it.data,k:it.k,orig:it.memo,imp:impId,fitid:it.fitid,status:old.div&&old.div.length?'ok':status});m++}
     else{put({id:uid(),...base});n++}
-    if(it.lembrar){const pat=cleanPat(it.memo);if(pat.length>=4&&!userRules().some(r=>r.pat===pat))put({id:uid(),t:'rule',pat,acao:it.tipo==='transf'?'transf':'cat',cat})}
+    if(it.lembrar){const pat=cleanPat(it.memo);if(pat.length>=4&&!userRules().some(r=>r.pat===pat))put({id:uid(),t:'rule',pat,acao:it.tipo!=='normal'?it.tipo:'cat',cat})}
   });
   put({id:impId,t:'imp',conta:imp.conta,nome:imp.nome,hash:imp.hash,n:imp.items.length,novos:n,juntados:m,data:today()});
   const msg=`${n} lançamento(s) gravado(s)${m?`, ${m} juntado(s) com os que você digitou`:''}.`;
@@ -738,6 +745,8 @@ if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.
 window.addEventListener('online',()=>syncNow(false));
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.clientId&&tok)syncNow(false)});
 ensureRess();
+// Migração: lançamentos importados antes como transferência "interna" viram aplicação (saída) ou baixa (entrada) de investimento.
+(function migrateInv(){txs().forEach(t=>{if(t.kind==='transf'&&(t.interno==='aplicacao'||norm(t.desc).includes('resg/vencto cdb'))){const{interno,...r}=t;put({...r,kind:t.valor>0?'baixa':'aplic'})}})})();
 render();
 if(S.clientId&&localStorage.getItem('fin.hint'))setTimeout(()=>syncNow(false),500);
 window.__fin={totaisMes,S:()=>S,saveForm:()=>saveForm(),defaultParcelas,caixaDoMes,gastosDoMes,faturaInicial,merge};
