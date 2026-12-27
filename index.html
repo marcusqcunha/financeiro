@@ -390,7 +390,7 @@ function isCard(conta){const a=accOf(conta);return a&&a.tipo==='cartao'}
 function vNovo(){
   if(!form)form=newForm();
   const f=form;const card=isCard(f.conta)&&f.tipo==='despesa';const nat=f.tipo==='receita'?'receita':'despesa';
-  const catOpts=sel=>`<option value="">— categoria —</option>`+cats(nat).map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(c.pai?'   '+c.nome:c.nome)}</option>`).join('');
+  const catOpts=sel=>`<option value="">— categoria —</option>`+cats(nat).map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(c.pai?'   '+c.nome:c.nome)}</option>`).join('')+`<option value="__new">+ Nova categoria…</option>`;
   let h=`<div class="card"><div class="seg"><button type="button" data-tipo="despesa" class="${f.tipo==='despesa'?'on':''}">Despesa</button><button type="button" data-tipo="receita" class="${f.tipo==='receita'?'on':''}">Receita</button><button type="button" data-tipo="transf" class="${f.tipo==='transf'?'on':''}">Transf.</button><button type="button" data-tipo="aplic" class="${f.tipo==='aplic'?'on':''}">Aplicação</button><button type="button" data-tipo="baixa" class="${f.tipo==='baixa'?'on':''}">Baixa</button></div>
   ${f.tipo==='aplic'?'<div class="mut" style="margin-top:8px">Aplicação em investimento: dinheiro que sai da conta para LCA, LCD, fundo etc. Não é despesa.</div>':f.tipo==='baixa'?'<div class="mut" style="margin-top:8px">Baixa de investimento: resgate ou vencimento que volta para a conta. Não é receita.</div>':''}
   <label>Valor total (R$)</label><input id="f-valor" inputmode="decimal" placeholder="0,00" value="${esc(f.valor)}" autofocus>
@@ -418,6 +418,9 @@ function vNovo(){
     if($('#f-cat0'))f.div=[{cat:$('#f-cat0').value,valor:''}];
     A.querySelectorAll('.f-par').forEach(i=>{f.parc[+i.dataset.i]=i.value});
     A.querySelectorAll('.f-dc').forEach(i=>{f.div[+i.dataset.i].cat=i.value});A.querySelectorAll('.f-dv').forEach(i=>{f.div[+i.dataset.i].valor=i.value})};
+  // "+ Nova categoria…" nos seletores: cria na hora e já seleciona
+  A.querySelectorAll('#f-cat0,.f-dc').forEach(sel=>sel.addEventListener('change',()=>{if(sel.value!=='__new')return;pull();const i=sel.classList.contains('f-dc')?+sel.dataset.i:0;
+    const prev=f.div[i];prev.cat='';quickCat(nat,id=>{prev.cat=id});render()}));
   A.querySelectorAll('[data-tipo]').forEach(b=>b.onclick=()=>{pull();f.tipo=b.dataset.tipo;f.div=[{cat:'',valor:''}];render()});
   $('#f-conta').onchange=()=>{pull();f.parcManual=false;render()};
   $('#f-valor').oninput=()=>{f.valor=$('#f-valor').value;if(card)updSums()};
@@ -510,6 +513,17 @@ function vCats(){
   $('#app').innerHTML=h;bindSubTabs();
   $('#add-cat').onclick=()=>editCat();
   $('#app').querySelectorAll('[data-cat]').forEach(e=>e.onclick=()=>editCat(e.dataset.cat));
+}
+// criação rápida (a partir dos seletores): nome + "dentro de" opcional; o tipo segue o lançamento
+function quickCat(nat,done){
+  const raizes=all('cat').filter(x=>!x.pai&&x.nat===nat&&x.ativa!==false).sort((a,b)=>a.nome.localeCompare(b.nome));
+  dialog(`<h2>Nova categoria de ${nat==='receita'?'receita':'gasto'}</h2><label>Nome</label><input id="q-n" autofocus>
+    <label>Dentro de</label><select id="q-p"><option value="">— nenhuma (categoria principal) —</option>${raizes.map(x=>`<option value="${x.id}">${esc(x.nome)}</option>`).join('')}</select>
+    <div class="mut" style="margin-top:6px">Para trocar cor ou renomear depois: Contas › Categorias.</div>`,
+  d=>{const n=d.querySelector('#q-n').value.trim();if(!n){alert('Informe o nome.');return false}
+    const pai=d.querySelector('#q-p').value;
+    if(all('cat').find(x=>(x.pai||'')===pai&&norm(x.nome)===norm(n)&&x.nat===nat)){alert('Já existe uma categoria com esse nome neste nível.');return false}
+    const id=uid();put({id,t:'cat',nome:n,pai,nat,ativa:true,cor:''});done(id)});
 }
 function editCat(id){
   const novo=!id;const c=id?S.recs[id]:{id:uid(),t:'cat',nome:'',pai:'',nat:'despesa',ativa:true,cor:''};
